@@ -1,0 +1,578 @@
+package com.cinefin.mobile.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.cinefin.mobile.data.api.JellyfinRepository
+import com.cinefin.mobile.data.api.SearchResults
+import com.cinefin.mobile.data.api.YearSummaryData
+import com.cinefin.mobile.data.model.BaseItemDto
+import com.cinefin.mobile.ui.components.CinefinButton
+import com.cinefin.mobile.ui.components.ErrorView
+import com.cinefin.mobile.ui.components.EyebrowText
+import com.cinefin.mobile.ui.components.LoadingView
+import com.cinefin.mobile.ui.components.MobileChip
+import com.cinefin.mobile.ui.components.PersonAvatarCard
+import com.cinefin.mobile.ui.components.PosterCard
+import com.cinefin.mobile.ui.components.SectionHeader
+import com.cinefin.mobile.ui.i18n.LocalStrings
+import com.cinefin.mobile.ui.theme.CinefinColors
+import kotlinx.coroutines.delay
+
+@Composable
+fun CollectionsScreen(
+    repository: JellyfinRepository,
+    onOpenCollection: (String, String) -> Unit
+) {
+    val s = LocalStrings.current
+    var items by remember { mutableStateOf<List<BaseItemDto>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        repository.getAllCollections(limit = 120)
+            .onSuccess { items = it }
+            .onFailure { error = it.message }
+    }
+
+    val list = items
+    if (list == null && error == null) { LoadingView(s.homeLoading); return }
+    if (list == null && error != null) { ErrorView(error ?: "Error", s.retry) { error = null; items = null }; return }
+
+    Column(Modifier.fillMaxSize().background(CinefinColors.Background).statusBarsPadding()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            EyebrowText("${list?.size ?: 0} ${s.collectionsTitle.uppercase()}")
+            Text(s.collectionsTitle, style = MaterialTheme.typography.headlineLarge, fontSize = 26.sp)
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(118.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            items(list ?: emptyList(), key = { it.id }) { col ->
+                PosterCard(col, repository, width = Dp.Unspecified, showRatings = false) {
+                    onOpenCollection(col.id, col.name)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CollectionDetailScreen(
+    collectionId: String,
+    collectionName: String,
+    repository: JellyfinRepository,
+    showRatings: Boolean,
+    onBack: () -> Unit,
+    onOpenItem: (BaseItemDto) -> Unit
+) {
+    val s = LocalStrings.current
+    var items by remember(collectionId) { mutableStateOf<List<BaseItemDto>?>(null) }
+
+    LaunchedEffect(collectionId) {
+        items = repository.getCollectionItems(collectionId).getOrDefault(emptyList())
+    }
+
+    Column(Modifier.fillMaxSize().background(CinefinColors.Background).statusBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, s.back, tint = CinefinColors.TextPrimary)
+            }
+            Column(Modifier.weight(1f)) {
+                EyebrowText(s.featuredCollectionEyebrow)
+                Text(collectionName, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (items == null) { LoadingView(s.homeLoading); return }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(118.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp, top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            items(items ?: emptyList(), key = { it.id }) { item ->
+                PosterCard(item, repository, width = Dp.Unspecified, showRatings = showRatings) { onOpenItem(item) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CatalogScreen(
+    repository: JellyfinRepository,
+    showRatings: Boolean,
+    onOpenItem: (BaseItemDto) -> Unit,
+    onOpenRandomPicker: () -> Unit
+) {
+    val s = LocalStrings.current
+    var libraries by remember { mutableStateOf<List<BaseItemDto>>(emptyList()) }
+    var selectedLibId by remember { mutableStateOf<String?>(null) }
+    var onlyFavorites by remember { mutableStateOf(false) }
+    var showFilters by remember { mutableStateOf(false) }
+    var sortBy by remember { mutableStateOf("DateCreated,SortName") }
+    var sortOrder by remember { mutableStateOf("Descending") }
+    var selectedDecade by remember { mutableStateOf<Int?>(null) }
+    var selectedDuration by remember { mutableStateOf<String?>(null) } // "90", "90-120", "120+"
+    var selectedGenre by remember { mutableStateOf<String?>(null) }
+    var genres by remember { mutableStateOf<List<String>>(emptyList()) }
+    var items by remember { mutableStateOf<List<BaseItemDto>?>(null) }
+
+    LaunchedEffect(Unit) {
+        libraries = repository.getLibraries().getOrDefault(emptyList())
+        genres = repository.getLibraryFilters(parentId = selectedLibId).getOrNull()?.genres ?: emptyList()
+    }
+
+    LaunchedEffect(selectedLibId) {
+        genres = repository.getLibraryFilters(parentId = selectedLibId).getOrNull()?.genres ?: emptyList()
+    }
+
+    LaunchedEffect(selectedLibId, onlyFavorites, sortBy, sortOrder, selectedDecade, selectedDuration, selectedGenre) {
+        items = null
+        val raw = repository.getLibraryItems(
+            parentId = selectedLibId,
+            includeItemTypes = if (selectedLibId == null) "Movie,Series" else null,
+            sortBy = sortBy,
+            sortOrder = sortOrder,
+            isFavorite = if (onlyFavorites) true else null,
+            genres = selectedGenre,
+            years = selectedDecade?.let { (it..it + 9).joinToString(",") },
+            limit = 220
+        ).getOrDefault(emptyList())
+
+        items = raw.filter { item ->
+            val mins = ((item.runTimeTicks ?: 0L) / 600_000_000L).toInt()
+            when (selectedDuration) {
+                "90" -> mins in 1..95
+                "90-120" -> mins in 90..125
+                "120+" -> mins > 120
+                else -> true
+            }
+        }
+    }
+
+    val decades = listOf(2020, 2010, 2000, 1990, 1980, 1970, 1960, 1950)
+
+    Column(Modifier.fillMaxSize().background(CinefinColors.Background).statusBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                EyebrowText("${items?.size ?: 0} ${if (s.isEnglish) "TITLES" else "TÍTULOS"}")
+                Text(s.catalogAll, style = MaterialTheme.typography.headlineLarge, fontSize = 24.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconButton(onClick = onOpenRandomPicker) {
+                    Icon(Icons.Rounded.Casino, s.random, tint = CinefinColors.Accent)
+                }
+                IconButton(onClick = { showFilters = !showFilters }) {
+                    Icon(Icons.Rounded.FilterList, s.filters, tint = if (showFilters) CinefinColors.AccentFocus else CinefinColors.TextPrimary)
+                }
+            }
+        }
+
+        // Library tabs
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item { MobileChip(if (s.isEnglish) "All" else "Todo", selectedLibId == null && !onlyFavorites) { selectedLibId = null; onlyFavorites = false } }
+            items(libraries, key = { it.id }) { lib ->
+                MobileChip(lib.name, selectedLibId == lib.id && !onlyFavorites) { selectedLibId = lib.id; onlyFavorites = false }
+            }
+            item { MobileChip(s.favorite, onlyFavorites) { onlyFavorites = !onlyFavorites } }
+        }
+
+        if (showFilters) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = CinefinColors.Surface,
+                border = BorderStroke(1.dp, CinefinColors.Border)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MobileChip(if (s.isEnglish) "Recent" else "Recientes", sortBy.startsWith("DateCreated")) { sortBy = "DateCreated,SortName"; sortOrder = "Descending" }
+                        MobileChip("IMDb", sortBy.startsWith("CommunityRating")) { sortBy = "CommunityRating,SortName"; sortOrder = "Descending" }
+                        MobileChip(if (s.isEnglish) "Year" else "Año", sortBy.startsWith("ProductionYear")) { sortBy = "ProductionYear,SortName"; sortOrder = "Descending" }
+                        MobileChip("A–Z", sortBy == "SortName") { sortBy = "SortName"; sortOrder = "Ascending" }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MobileChip(if (s.isEnglish) "Any length" else "Cualquier duración", selectedDuration == null) { selectedDuration = null }
+                        MobileChip(if (s.isEnglish) "I have 90 min" else "Tengo 90 min", selectedDuration == "90") { selectedDuration = "90" }
+                        MobileChip("90–120 min", selectedDuration == "90-120") { selectedDuration = "90-120" }
+                        MobileChip("> 120 min", selectedDuration == "120+") { selectedDuration = "120+" }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item { MobileChip(if (s.isEnglish) "All" else "Todas", selectedDecade == null) { selectedDecade = null } }
+                        items(decades) { d -> MobileChip("${d}s", selectedDecade == d) { selectedDecade = d } }
+                    }
+                    if (genres.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item { MobileChip(if (s.isEnglish) "Any genre" else "Cualquier género", selectedGenre == null) { selectedGenre = null } }
+                            items(genres) { g -> MobileChip(g, selectedGenre == g) { selectedGenre = g } }
+                        }
+                    }
+                }
+            }
+        }
+
+        val list = items
+        if (list == null) {
+            LoadingView(s.homeLoading)
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(116.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                items(list, key = { it.id }) { item ->
+                    PosterCard(item, repository, width = Dp.Unspecified, showRatings = showRatings) { onOpenItem(item) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchScreen(
+    repository: JellyfinRepository,
+    showRatings: Boolean,
+    onOpenItem: (BaseItemDto) -> Unit,
+    onOpenCollection: (String, String) -> Unit,
+    onOpenPerson: (String, String) -> Unit
+) {
+    val s = LocalStrings.current
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<SearchResults?>(null) }
+    var loading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.length < 2) { results = null; loading = false; return@LaunchedEffect }
+        loading = true
+        delay(320)
+        results = repository.searchAll(q).getOrNull()
+        loading = false
+    }
+
+    Column(Modifier.fillMaxSize().background(CinefinColors.Background).statusBarsPadding()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(s.searchTitle, style = MaterialTheme.typography.headlineLarge, fontSize = 26.sp)
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text(s.searchPlaceholder) },
+                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = CinefinColors.Accent) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, s.clear) }
+                    }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = CinefinColors.Accent,
+                    unfocusedBorderColor = CinefinColors.Border,
+                    focusedTextColor = CinefinColors.TextPrimary,
+                    unfocusedTextColor = CinefinColors.TextPrimary,
+                    cursorColor = CinefinColors.Accent,
+                    focusedContainerColor = CinefinColors.Surface,
+                    unfocusedContainerColor = CinefinColors.Surface
+                )
+            )
+        }
+
+        if (loading) { LoadingView(s.homeLoading); return }
+        val r = results ?: return
+
+        LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
+            if (r.movies.isNotEmpty()) {
+                item {
+                    SectionHeader(if (s.isEnglish) "Movies" else "Películas", "${r.movies.size}")
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(r.movies, key = { it.id }) { PosterCard(it, repository, showRatings = showRatings) { onOpenItem(it) } }
+                    }
+                }
+            }
+            if (r.series.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(16.dp))
+                    SectionHeader("Series", "${r.series.size}")
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(r.series, key = { it.id }) { PosterCard(it, repository, showRatings = showRatings) { onOpenItem(it) } }
+                    }
+                }
+            }
+            if (r.collections.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(16.dp))
+                    SectionHeader(s.collectionsTitle, "${r.collections.size}")
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(r.collections, key = { it.id }) { PosterCard(it, repository, showRatings = false) { onOpenCollection(it.id, it.name) } }
+                    }
+                }
+            }
+            if (r.people.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(16.dp))
+                    SectionHeader(if (s.isEnglish) "People" else "Personas", "${r.people.size}")
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(r.people, key = { it.id }) { p ->
+                            PersonAvatarCard(p.id, p.name, null, p.imageTags["Primary"], repository) { onOpenPerson(p.id, p.name) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PersonScreen(
+    personId: String,
+    personName: String,
+    repository: JellyfinRepository,
+    showRatings: Boolean,
+    onBack: () -> Unit,
+    onOpenItem: (BaseItemDto) -> Unit
+) {
+    val s = LocalStrings.current
+    var all by remember(personId) { mutableStateOf<List<BaseItemDto>?>(null) }
+    var filter by remember { mutableStateOf("ALL") }
+
+    LaunchedEffect(personId) {
+        all = repository.getItemsByPerson(personId).getOrDefault(emptyList())
+    }
+
+    val list = all
+    val filtered = remember(list, filter) {
+        val base = list ?: emptyList()
+        when (filter) {
+            "DIR" -> base.filter { it.people.any { p -> p.id == personId && p.type == "Director" } }
+            "WRI" -> base.filter { it.people.any { p -> p.id == personId && p.type == "Writer" } }
+            "ACT" -> base.filter { it.people.any { p -> p.id == personId && p.type == "Actor" } }
+            else -> base
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(CinefinColors.Background).statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, s.back, tint = CinefinColors.TextPrimary) }
+            Column(Modifier.weight(1f)) {
+                EyebrowText("${filtered.size} ${if (s.isEnglish) "TITLES" else "TÍTULOS"}")
+                Text(personName, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (list == null) { LoadingView(s.homeLoading); return }
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { MobileChip(if (s.isEnglish) "All" else "Todo", filter == "ALL") { filter = "ALL" } }
+            item { MobileChip(if (s.isEnglish) "Director" else "Director", filter == "DIR") { filter = "DIR" } }
+            item { MobileChip(if (s.isEnglish) "Writer" else "Guionista", filter == "WRI") { filter = "WRI" } }
+            item { MobileChip(if (s.isEnglish) "Cast" else "Intérprete", filter == "ACT") { filter = "ACT" } }
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(116.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            items(filtered, key = { it.id }) { PosterCard(it, repository, width = Dp.Unspecified, showRatings = showRatings) { onOpenItem(it) } }
+        }
+    }
+}
+
+@Composable
+fun HistoryScreen(
+    repository: JellyfinRepository,
+    showRatings: Boolean,
+    onOpenItem: (BaseItemDto) -> Unit,
+    onOpenSummary: () -> Unit
+) {
+    val s = LocalStrings.current
+    var items by remember { mutableStateOf<List<BaseItemDto>?>(null) }
+
+    LaunchedEffect(Unit) {
+        items = repository.getWatchHistory(limit = 160).getOrDefault(emptyList())
+    }
+
+    Column(Modifier.fillMaxSize().background(CinefinColors.Background).statusBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                EyebrowText("${items?.size ?: 0}")
+                Text(s.historyTitle, style = MaterialTheme.typography.headlineLarge, fontSize = 26.sp)
+            }
+            CinefinButton(text = s.yearSummary, icon = Icons.Rounded.BarChart, onClick = onOpenSummary, primary = true)
+        }
+        val list = items
+        if (list == null) { LoadingView(s.homeLoading); return }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(116.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            items(list, key = { it.id }) { PosterCard(it, repository, width = Dp.Unspecified, showRatings = showRatings) { onOpenItem(it) } }
+        }
+    }
+}
+
+@Composable
+fun YearSummaryScreen(
+    repository: JellyfinRepository,
+    onBack: () -> Unit,
+    onOpenPerson: (String, String) -> Unit
+) {
+    val s = LocalStrings.current
+    var summary by remember { mutableStateOf<YearSummaryData?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        repository.getYearSummary().onSuccess { summary = it }.onFailure { error = it.message }
+    }
+
+    Column(Modifier.fillMaxSize().background(CinefinColors.Background).statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, s.back, tint = CinefinColors.TextPrimary) }
+            Text(s.yearSummary, style = MaterialTheme.typography.titleLarge)
+        }
+        val data = summary
+        if (data == null && error == null) { LoadingView(s.homeLoading); return }
+        if (data == null) { ErrorView(error ?: "Error", s.retry) { onBack() }; return }
+
+        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            item {
+                Text("${data.year}", style = MaterialTheme.typography.displayLarge, color = CinefinColors.AccentFocus)
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatBox(if (s.isEnglish) "MOVIES" else "PELÍCULAS", "${data.totalMovies}", Modifier.weight(1f))
+                    StatBox(if (s.isEnglish) "HOURS" else "HORAS", "${data.totalHours} h", Modifier.weight(1f))
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatBox(if (s.isEnglish) "AVG RATING" else "NOTA MEDIA", data.averageRating?.let { "%.1f".format(it) } ?: "—", Modifier.weight(1f))
+                    StatBox(if (s.isEnglish) "COUNTRIES" else "PAÍSES", "${data.distinctCountries}", Modifier.weight(1f))
+                }
+            }
+            if (data.topDirectors.isNotEmpty()) {
+                item {
+                    BarPanel(if (s.isEnglish) "TOP DIRECTORS" else "DIRECTORES MÁS VISTOS", data.topDirectors.map { it.second to it.third }) { idx ->
+                        val d = data.topDirectors[idx]
+                        if (d.first.isNotBlank()) onOpenPerson(d.first, d.second)
+                    }
+                }
+            }
+            if (data.topDecades.isNotEmpty()) {
+                item { BarPanel(if (s.isEnglish) "FAVORITE DECADES" else "DÉCADAS FAVORITAS", data.topDecades) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatBox(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = CinefinColors.Surface,
+        border = BorderStroke(1.dp, CinefinColors.Border)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            EyebrowText(label)
+            Spacer(Modifier.height(6.dp))
+            Text(value, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = CinefinColors.AccentFocus)
+        }
+    }
+}
+
+@Composable
+private fun BarPanel(title: String, rows: List<Pair<String, Int>>, onRowClick: ((Int) -> Unit)? = null) {
+    val max = (rows.maxOfOrNull { it.second } ?: 1).coerceAtLeast(1)
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = CinefinColors.Surface,
+        border = BorderStroke(1.dp, CinefinColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            EyebrowText(title)
+            rows.forEachIndexed { idx, (label, count) ->
+                Column(
+                    modifier = Modifier.fillMaxWidth().let {
+                        if (onRowClick != null) it.clickable { onRowClick(idx) } else it
+                    },
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(label, fontSize = 13.sp, color = CinefinColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("$count", fontSize = 13.sp, color = CinefinColors.Accent, fontWeight = FontWeight.Bold)
+                    }
+                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(CinefinColors.SurfaceHighlight)) {
+                        Box(Modifier.fillMaxWidth(count.toFloat() / max).height(5.dp).background(CinefinColors.Accent))
+                    }
+                }
+            }
+        }
+    }
+}

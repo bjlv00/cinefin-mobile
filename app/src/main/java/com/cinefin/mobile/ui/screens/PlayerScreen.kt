@@ -1,0 +1,745 @@
+package com.cinefin.mobile.ui.screens
+
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.graphics.Color as AndroidColor
+import android.graphics.Typeface
+import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
+import android.util.TypedValue
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Forward30
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.ViewList
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.PlayerView
+import com.cinefin.mobile.data.api.JellyfinRepository
+import com.cinefin.mobile.data.api.PlaybackPlan
+import com.cinefin.mobile.data.local.SessionState
+import com.cinefin.mobile.data.model.BaseItemDto
+import com.cinefin.mobile.data.model.MediaSegmentDto
+import com.cinefin.mobile.ui.components.CinefinButton
+import com.cinefin.mobile.ui.components.CinefinFilmReelLoader
+import com.cinefin.mobile.ui.components.EyebrowText
+import com.cinefin.mobile.ui.components.MobileChip
+import com.cinefin.mobile.ui.i18n.LocalStrings
+import com.cinefin.mobile.ui.theme.CinefinColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MobilePlayerScreen(
+    item: BaseItemDto,
+    repository: JellyfinRepository,
+    session: SessionState,
+    mediaSourceId: String?,
+    preferSubtitles: Boolean,
+    fromStart: Boolean,
+    onExit: () -> Unit,
+    onPlayNext: (BaseItemDto) -> Unit
+) {
+    val s = LocalStrings.current
+    val ctx = LocalContext.current
+    val activity = ctx as? Activity
+    val scope = rememberCoroutineScope()
+
+    var plan by remember { mutableStateOf<PlaybackPlan?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var buffering by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var forceTranscode by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var posMs by remember { mutableLongStateOf(0L) }
+    var durMs by remember { mutableLongStateOf((item.runTimeTicks ?: 0L) / 10_000L) }
+    var hudVisible by remember { mutableStateOf(true) }
+    var showDiag by remember { mutableStateOf(false) }
+    var openPanel by remember { mutableStateOf<String?>(null) } // audio | subs | chapters | sleep
+    var speed by remember { mutableFloatStateOf(1f) }
+    var sleepLabel by remember { mutableStateOf("Off") }
+    var sleepEndAtMs by remember { mutableLongStateOf(0L) }
+    var sleepOnEnd by remember { mutableStateOf(false) }
+    var segments by remember { mutableStateOf<List<MediaSegmentDto>>(emptyList()) }
+    var nextEpisode by remember { mutableStateOf<BaseItemDto?>(null) }
+    var showNextCountdown by remember { mutableStateOf(false) }
+    var countdownSec by remember { mutableIntStateOf(10) }
+    var seekFeedback by remember { mutableStateOf<String?>(null) }
+    var trackVersion by remember { mutableIntStateOf(0) }
+    var isLandscape by remember { mutableStateOf(true) }
+
+    val startTicks = if (fromStart) 0L else (item.userData?.playbackPositionTicks ?: 0L)
+
+    // Keep screen on + immersive fullscreen + landscape default for video
+    DisposableEffect(Unit) {
+        val win = activity?.window
+        win?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val prevOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val insets = win?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        insets?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        insets?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            activity?.requestedOrientation = prevOrientation
+            insets?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    val player = remember {
+        val factory = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+        ExoPlayer.Builder(ctx)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(factory))
+            .build()
+            .apply { playWhenReady = true }
+    }
+
+    // Optional night dialogue boost
+    DisposableEffect(player, session.audioNightMode) {
+        var enhancer: LoudnessEnhancer? = null
+        val attach = {
+            if (session.audioNightMode && player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+                runCatching {
+                    enhancer?.release()
+                    enhancer = LoudnessEnhancer(player.audioSessionId).apply {
+                        setTargetGain(450)
+                        enabled = true
+                    }
+                }
+            }
+        }
+        attach()
+        val listener = object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) = attach()
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            runCatching { enhancer?.release() }
+        }
+    }
+
+    // Unified Back handler: close panel -> diagnostics -> next countdown -> HUD -> exit
+    fun handleBack() {
+        when {
+            openPanel != null -> openPanel = null
+            showDiag -> showDiag = false
+            showNextCountdown -> showNextCountdown = false
+            hudVisible -> hudVisible = false
+            else -> onExit()
+        }
+    }
+    BackHandler { handleBack() }
+
+    // Fetch playback plan & optional VLC launch
+    LaunchedEffect(item.id, mediaSourceId, forceTranscode) {
+        loading = true
+        errorMsg = null
+        val res = repository.buildPlaybackPlan(
+            itemId = item.id,
+            startPositionTicks = startTicks,
+            forceTranscode = forceTranscode,
+            preferredMediaSourceId = mediaSourceId
+        )
+        res.onSuccess { p ->
+            plan = p
+            if (session.useExternalVlc) {
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(Uri.parse(p.streamUrl), "video/*")
+                    setPackage("org.videolan.vlc")
+                    putExtra("title", item.name)
+                }
+                val launched = runCatching { ctx.startActivity(intent) }.isSuccess
+                if (launched) {
+                    onExit()
+                    return@onSuccess
+                } else {
+                    Toast.makeText(ctx, if (s.isEnglish) "VLC not installed, using built-in player" else "VLC no instalado, usando reproductor integrado", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            val subs = p.externalSubtitles.map { ext ->
+                MediaItem.SubtitleConfiguration.Builder(Uri.parse(ext.url))
+                    .setMimeType(ext.mimeType)
+                    .setLanguage(ext.language)
+                    .setLabel(ext.label)
+                    .build()
+            }
+            val mediaItem = MediaItem.Builder()
+                .setUri(p.streamUrl)
+                .setSubtitleConfigurations(subs)
+                .build()
+
+            val dataSourceFactory = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+            if (p.isHls) {
+                player.setMediaSource(HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem))
+            } else {
+                player.setMediaItem(mediaItem)
+            }
+            player.prepare()
+            if (!p.isHls && startTicks > 50_000_000L) {
+                player.seekTo(startTicks / 10_000L)
+            }
+            repository.reportPlaybackStart(p, item.id, startTicks)
+            loading = false
+        }.onFailure {
+            errorMsg = it.message ?: "Error de reproducción"
+            loading = false
+        }
+    }
+
+    // Segments & Next Episode
+    LaunchedEffect(item.id) {
+        segments = repository.getMediaSegments(item.id)
+        if (item.type == "Episode" && !item.seriesId.isNullOrBlank()) {
+            nextEpisode = repository.getNextEpisode(item.seriesId, item.id)
+        }
+    }
+
+    // Player listener & disposal
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+                if (!playing) hudVisible = true
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                buffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_READY && player.duration > 0) durMs = player.duration
+                if (state == Player.STATE_ENDED) {
+                    if (sleepOnEnd) onExit()
+                    else if (nextEpisode != null) { showNextCountdown = true; countdownSec = 10 }
+                }
+            }
+            override fun onTracksChanged(tracks: Tracks) {
+                trackVersion++
+                // Default subtitle behavior when playWithSubs clicked
+                if (preferSubtitles) {
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setPreferredTextLanguage(session.preferredSubtitleLang)
+                        .build()
+                }
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                if (!forceTranscode) {
+                    forceTranscode = true
+                } else {
+                    errorMsg = error.localizedMessage ?: "Error"
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            val posTicks = player.currentPosition * 10_000L
+            plan?.let { p ->
+                scope.launch { repository.reportPlaybackStopped(p, item.id, posTicks) }
+            }
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+
+    // Progress polling & sleep timer
+    LaunchedEffect(player, plan) {
+        var tick = 0
+        while (true) {
+            delay(500)
+            posMs = player.currentPosition.coerceAtLeast(0L)
+            if (player.duration > 0) durMs = player.duration
+            tick++
+            if (tick % 30 == 0 && plan != null) {
+                repository.reportPlaybackProgress(plan!!, item.id, posMs * 10_000L, !isPlaying)
+            }
+            if (sleepEndAtMs > 0 && System.currentTimeMillis() >= sleepEndAtMs) {
+                sleepEndAtMs = 0L
+                sleepLabel = "Off"
+                player.pause()
+            }
+        }
+    }
+
+    // Auto-hide HUD
+    LaunchedEffect(hudVisible, isPlaying, openPanel, showDiag) {
+        if (hudVisible && isPlaying && openPanel == null && !showDiag) {
+            delay(4500)
+            hudVisible = false
+        }
+    }
+
+    // Clear double-tap seek indicator
+    LaunchedEffect(seekFeedback) {
+        if (seekFeedback != null) {
+            delay(750)
+            seekFeedback = null
+        }
+    }
+
+    // Next episode countdown
+    LaunchedEffect(showNextCountdown) {
+        if (!showNextCountdown) return@LaunchedEffect
+        while (countdownSec > 0 && showNextCountdown) {
+            delay(1000)
+            countdownSec--
+        }
+        if (showNextCountdown) nextEpisode?.let(onPlayNext)
+    }
+
+    val activeSegment = segments.firstOrNull {
+        val start = it.startTicks / 10_000L
+        val end = it.endTicks / 10_000L
+        posMs in start..end && it.type in setOf("Intro", "Recap", "Outro")
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = {
+                        if (openPanel != null) openPanel = null
+                        else hudVisible = !hudVisible
+                    },
+                    onDoubleTap = { offset ->
+                        if (offset.x < size.width / 2f) {
+                            player.seekTo((player.currentPosition - 15_000L).coerceAtLeast(0L))
+                            seekFeedback = "-15s"
+                        } else {
+                            player.seekTo((player.currentPosition + 30_000L).coerceAtMost(durMs.coerceAtLeast(0L)))
+                            seekFeedback = "+30s"
+                        }
+                    }
+                )
+            }
+    ) {
+        AndroidView(
+            factory = { c ->
+                PlayerView(c).apply {
+                    useController = false
+                    this.player = player
+                    subtitleView?.apply {
+                        val textColor = if (session.subtitleStyle == "yellow") AndroidColor.parseColor("#DEC08F") else AndroidColor.parseColor("#DCD6CB")
+                        val bgColor = if (session.subtitleStyle == "box") AndroidColor.argb(185, 6, 6, 8) else AndroidColor.TRANSPARENT
+                        setStyle(
+                            CaptionStyleCompat(
+                                textColor,
+                                bgColor,
+                                AndroidColor.TRANSPARENT,
+                                CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                                AndroidColor.BLACK,
+                                Typeface.DEFAULT_BOLD
+                            )
+                        )
+                        setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (loading || buffering) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CinefinFilmReelLoader(size = 56.dp)
+            }
+        }
+
+        seekFeedback?.let { label ->
+            Surface(
+                modifier = Modifier.align(Alignment.Center),
+                shape = RoundedCornerShape(10.dp),
+                color = Color.Black.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, CinefinColors.Accent.copy(alpha = 0.6f))
+            ) {
+                Text(label, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = CinefinColors.AccentFocus)
+            }
+        }
+
+        errorMsg?.let { msg ->
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(msg, color = CinefinColors.Danger)
+                    CinefinButton(s.exit, onExit, primary = true)
+                }
+            }
+        }
+
+        // Skip Intro / Recap / Credits
+        activeSegment?.let { seg ->
+            val label = when (seg.type) {
+                "Intro" -> s.skipIntro
+                "Recap" -> s.skipRecap
+                else -> s.skipCredits
+            }
+            CinefinButton(
+                text = label,
+                primary = true,
+                onClick = { player.seekTo(seg.endTicks / 10_000L) },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 110.dp)
+            )
+        }
+
+        // Pause info card
+        AnimatedVisibility(
+            visible = !isPlaying && hudVisible && !loading && openPanel == null && !showDiag,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.CenterStart).padding(start = 24.dp, end = 24.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xCC060608),
+                border = BorderStroke(1.dp, CinefinColors.Border),
+                modifier = Modifier.fillMaxWidth(0.58f)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    EyebrowText(s.pausedLabel)
+                    Text(item.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val remMin = ((durMs - posMs).coerceAtLeast(0L) / 60_000L).toInt()
+                    val endStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + remMin * 60_000L))
+                    Text(
+                        listOfNotNull(
+                            item.directors.firstOrNull()?.name,
+                            item.productionYear?.toString(),
+                            if (remMin > 0) "$remMin min rest. · ${s.endsAt} $endStr" else null
+                        ).joinToString(" · "),
+                        fontSize = 11.sp,
+                        color = CinefinColors.AccentFocus
+                    )
+                }
+            }
+        }
+
+        // HUD Controls
+        AnimatedVisibility(visible = hudVisible, enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.fillMaxSize().systemBarsPadding()) {
+                // Top bar
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(onClick = onExit) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, s.exit, tint = CinefinColors.TextPrimary)
+                    }
+                    Text(
+                        item.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = {
+                        isLandscape = !isLandscape
+                        activity?.requestedOrientation = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    }) {
+                        Icon(Icons.Rounded.ScreenRotation, "Orientación", tint = CinefinColors.TextPrimary)
+                    }
+                    IconButton(onClick = { showDiag = !showDiag }) {
+                        Icon(Icons.Rounded.Info, s.info, tint = if (showDiag) CinefinColors.AccentFocus else CinefinColors.TextPrimary)
+                    }
+                }
+
+                // Bottom bar
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))))
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Slider(
+                        value = if (durMs > 0) (posMs.toFloat() / durMs).coerceIn(0f, 1f) else 0f,
+                        onValueChange = { frac ->
+                            if (durMs > 0) {
+                                val target = (frac * durMs).toLong()
+                                posMs = target
+                                player.seekTo(target)
+                            }
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = CinefinColors.AccentFocus,
+                            activeTrackColor = CinefinColors.Accent,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                        )
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatMs(posMs), fontSize = 11.sp, color = CinefinColors.TextSecondary)
+                        val remMs = (durMs - posMs).coerceAtLeast(0L)
+                        val endStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + remMs))
+                        Text("-${formatMs(remMs)} · ${s.endsAt} $endStr", fontSize = 11.sp, color = CinefinColors.TextSecondary)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { player.seekTo((player.currentPosition - 15_000L).coerceAtLeast(0L)) }) {
+                                Icon(Icons.Rounded.Replay10, "-15s", tint = CinefinColors.TextPrimary)
+                            }
+                            IconButton(
+                                onClick = { if (player.isPlaying) player.pause() else player.play() },
+                                modifier = Modifier.size(44.dp).background(CinefinColors.Accent, CircleShape)
+                            ) {
+                                Icon(
+                                    if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    s.pause,
+                                    tint = CinefinColors.TextOnAccent
+                                )
+                            }
+                            IconButton(onClick = { player.seekTo((player.currentPosition + 30_000L).coerceAtMost(durMs.coerceAtLeast(0L))) }) {
+                                Icon(Icons.Rounded.Forward30, "+30s", tint = CinefinColors.TextPrimary)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { openPanel = if (openPanel == "audio") null else "audio" }) {
+                                Icon(Icons.Rounded.GraphicEq, s.audio, tint = CinefinColors.TextPrimary)
+                            }
+                            IconButton(onClick = { openPanel = if (openPanel == "subs") null else "subs" }) {
+                                Icon(Icons.Rounded.Subtitles, s.subtitles, tint = CinefinColors.TextPrimary)
+                            }
+                            if (item.chapters.isNotEmpty()) {
+                                IconButton(onClick = { openPanel = if (openPanel == "chapters") null else "chapters" }) {
+                                    Icon(Icons.Rounded.ViewList, s.chapters, tint = CinefinColors.TextPrimary)
+                                }
+                            }
+                            IconButton(onClick = { openPanel = if (openPanel == "sleep") null else "sleep" }) {
+                                Icon(Icons.Rounded.Bedtime, s.sleepTimer, tint = if (sleepLabel != "Off") CinefinColors.AccentFocus else CinefinColors.TextPrimary)
+                            }
+                            MobileChip("${speed}x", speed != 1f) {
+                                val list = listOf(0.75f, 1f, 1.25f, 1.5f)
+                                speed = list[(list.indexOf(speed) + 1) % list.size]
+                                player.setPlaybackSpeed(speed)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Diagnostics panel
+        if (showDiag && plan != null) {
+            val p = plan!!
+            Surface(
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 60.dp, end = 16.dp),
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xEE0D0E12),
+                border = BorderStroke(1.dp, CinefinColors.Border)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    EyebrowText("DIAGNÓSTICO")
+                    Text("Modo: ${p.playMethod}", fontSize = 12.sp, color = CinefinColors.TextPrimary)
+                    Text("Contenedor: ${p.mediaSource.container?.uppercase() ?: "—"}", fontSize = 12.sp, color = CinefinColors.TextSecondary)
+                    Text("Bitrate: ${p.mediaSource.bitrate?.let { "%.1f Mbps".format(it / 1_000_000.0) } ?: "—"}", fontSize = 12.sp, color = CinefinColors.TextSecondary)
+                    Spacer(Modifier.height(4.dp))
+                    MobileChip(if (forceTranscode) "Usar Direct Play" else "Forzar HLS", forceTranscode) {
+                        forceTranscode = !forceTranscode
+                    }
+                }
+            }
+        }
+
+        // Track / Chapters / Sleep Panel
+        if (openPanel != null) {
+            val tracks = remember(trackVersion) { player.currentTracks }
+            Surface(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 96.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xF00D0E12),
+                border = BorderStroke(1.dp, CinefinColors.Border)
+            ) {
+                Column(
+                    Modifier.padding(14.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    when (openPanel) {
+                        "audio" -> {
+                            EyebrowText(s.audio)
+                            val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                groups.forEach { g ->
+                                    for (i in 0 until g.length) {
+                                        val f = g.getTrackFormat(i)
+                                        val lbl = listOfNotNull(f.language?.uppercase(), f.label).joinToString(" · ").ifBlank { "Track ${i + 1}" }
+                                        MobileChip(lbl, g.isTrackSelected(i)) {
+                                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                                                .build()
+                                            openPanel = null
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        "subs" -> {
+                            EyebrowText(s.subtitles)
+                            MobileChip("Off", false) {
+                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                    .build()
+                                openPanel = null
+                            }
+                            val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                groups.forEach { g ->
+                                    for (i in 0 until g.length) {
+                                        val f = g.getTrackFormat(i)
+                                        val lbl = listOfNotNull(f.language?.uppercase(), f.label).joinToString(" · ").ifBlank { "Sub ${i + 1}" }
+                                        MobileChip(lbl, g.isTrackSelected(i)) {
+                                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                                                .build()
+                                            openPanel = null
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        "chapters" -> {
+                            EyebrowText(s.chapters)
+                            item.chapters.forEach { ch ->
+                                val ms = ch.startPositionTicks / 10_000L
+                                MobileChip("${ch.name ?: "Cap."} · ${formatMs(ms)}", false) {
+                                    player.seekTo(ms)
+                                    openPanel = null
+                                }
+                            }
+                        }
+                        "sleep" -> {
+                            EyebrowText(s.sleepTimer)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(0 to "Off", 30 to "30 min", 60 to "60 min", 90 to "90 min", -1 to if (s.isEnglish) "End" else "Al terminar").forEach { (m, lbl) ->
+                                    MobileChip(lbl, sleepLabel == lbl) {
+                                        sleepLabel = lbl
+                                        sleepOnEnd = m == -1
+                                        sleepEndAtMs = if (m > 0) System.currentTimeMillis() + m * 60_000L else 0L
+                                        openPanel = null
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Next episode countdown
+        if (showNextCountdown && nextEpisode != null) {
+            val next = nextEpisode!!
+            Surface(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xEE0D0E12),
+                border = BorderStroke(1.dp, CinefinColors.Accent)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EyebrowText("SIGUIENTE EN ${countdownSec}s")
+                    Text(next.name, style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CinefinButton(s.play, { onPlayNext(next) }, primary = true)
+                        CinefinButton(s.close, { showNextCountdown = false })
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
