@@ -304,6 +304,20 @@ fun DetailScreen(
                         }
                     }
 
+                    val awardBadges = remember(dto.id, dto.tags, dto.overview, dto.taglines) {
+                        extractAwardBadgesMobile(dto)
+                    }
+                    if (awardBadges.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            awardBadges.forEach { badge ->
+                                RatingPill(value = badge, accentColor = CinefinColors.Gold, showStar = true)
+                            }
+                        }
+                    }
+
                     if (dto.directors.isNotEmpty()) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -527,4 +541,40 @@ fun DetailScreen(
             )
         }
     }
+}
+
+private fun extractAwardBadgesMobile(dto: BaseItemDto): List<String> {
+    val haystack = buildString {
+        append(dto.tags.joinToString(" "))
+        append(" ")
+        append(dto.taglines.joinToString(" "))
+        append(" ")
+        append(dto.overview.orEmpty())
+    }.lowercase()
+    if (haystack.isBlank()) return emptyList()
+    val rules = listOf(
+        "Palma de Oro" to listOf("palma de oro", "palme d'or", "palme dor"),
+        "León de Oro" to listOf("león de oro", "leon de oro", "golden lion"),
+        "Oso de Oro" to listOf("oso de oro", "golden bear"),
+        "Concha de Oro" to listOf("concha de oro", "golden shell"),
+        "Oscar" to listOf("premio oscar", "premios oscar", "óscar", "academy award", "ganadora del oscar", "ganador del oscar", "oscar a la mejor", "oscar al mejor"),
+        "Goya" to listOf("premio goya", "premios goya", "ganadora del goya", "ganador del goya", "goya a la mejor", "goya al mejor"),
+        "Globo de Oro" to listOf("globo de oro", "globos de oro", "golden globe"),
+        "BAFTA" to listOf("bafta"),
+        "César" to listOf("premio césar", "premios césar", "cesar award"),
+        "Cannes" to listOf("festival de cannes", "cannes"),
+        "Venecia" to listOf("festival de venecia", "mostra de venecia", "venice film festival"),
+        "San Sebastián" to listOf("festival de san sebastián", "san sebastian", "donostia")
+    )
+    val matched = mutableListOf<String>()
+    for ((label, patterns) in rules) {
+        if (patterns.any { haystack.contains(it) }) {
+            if (label == "Cannes" && matched.contains("Palma de Oro")) continue
+            if (label == "Venecia" && matched.contains("León de Oro")) continue
+            if (label == "San Sebastián" && matched.contains("Concha de Oro")) continue
+            matched.add(label)
+            if (matched.size >= 4) break
+        }
+    }
+    return matched
 }

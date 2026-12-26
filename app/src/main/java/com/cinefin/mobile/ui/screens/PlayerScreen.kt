@@ -81,6 +81,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -88,10 +91,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.cinefin.mobile.data.api.JellyfinRepository
@@ -105,6 +110,9 @@ import com.cinefin.mobile.ui.components.EyebrowText
 import com.cinefin.mobile.ui.components.MobileChip
 import com.cinefin.mobile.ui.i18n.LocalStrings
 import com.cinefin.mobile.ui.theme.CinefinColors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -121,6 +129,8 @@ fun MobilePlayerScreen(
     mediaSourceId: String?,
     preferSubtitles: Boolean,
     fromStart: Boolean,
+    onSubtitleSizeChange: (Float) -> Unit = {},
+    onAspectModeChange: (String) -> Unit = {},
     onExit: () -> Unit,
     onPlayNext: (BaseItemDto) -> Unit
 ) {
@@ -128,6 +138,7 @@ fun MobilePlayerScreen(
     val ctx = LocalContext.current
     val activity = ctx as? Activity
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var plan by remember { mutableStateOf<PlaybackPlan?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -141,6 +152,9 @@ fun MobilePlayerScreen(
     var showDiag by remember { mutableStateOf(false) }
     var openPanel by remember { mutableStateOf<String?>(null) } // audio | subs | chapters | sleep
     var speed by remember { mutableFloatStateOf(1f) }
+    var subtitleSizeSp by remember(session.subtitleSizeSp) { mutableFloatStateOf(session.subtitleSizeSp.coerceIn(14f, 36f)) }
+    var aspectMode by remember(session.aspectMode) { mutableStateOf(session.aspectMode) }
+    var hasStopped by remember { mutableStateOf(false) }
     var sleepLabel by remember { mutableStateOf("Off") }
     var sleepEndAtMs by remember { mutableLongStateOf(0L) }
     var sleepOnEnd by remember { mutableStateOf(false) }
@@ -171,11 +185,34 @@ fun MobilePlayerScreen(
     }
 
     val player = remember {
-        val factory = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+        val httpFactory = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+        val dataSourceFactory = DefaultDataSource.Factory(ctx, httpFactory)
         ExoPlayer.Builder(ctx)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(factory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
             .apply { playWhenReady = true }
+    }
+
+    // Stop playback completely when leaving app (OS Home / app switcher)
+    DisposableEffect(lifecycleOwner, player) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && !hasStopped) {
+                hasStopped = true
+                val posTicks = player.currentPosition.coerceAtLeast(0L) * 10_000L
+                player.playWhenReady = false
+                player.pause()
+                player.stop()
+                player.clearMediaItems()
+                plan?.let { p ->
+                    CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+                        runCatching { repository.reportPlaybackStopped(p, item.id, posTicks) }
+                    }
+                }
+                onExit()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Optional night dialogue boost
@@ -254,7 +291,8 @@ fun MobilePlayerScreen(
                 .setSubtitleConfigurations(subs)
                 .build()
 
-            val dataSourceFactory = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+            val httpFactory = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+            val dataSourceFactory = DefaultDataSource.Factory(ctx, httpFactory)
             if (p.isHls) {
                 player.setMediaSource(HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem))
             } else {
@@ -315,9 +353,14 @@ fun MobilePlayerScreen(
         }
         player.addListener(listener)
         onDispose {
-            val posTicks = player.currentPosition * 10_000L
-            plan?.let { p ->
-                scope.launch { repository.reportPlaybackStopped(p, item.id, posTicks) }
+            if (!hasStopped) {
+                hasStopped = true
+                val posTicks = player.currentPosition * 10_000L
+                plan?.let { p ->
+                    CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+                        runCatching { repository.reportPlaybackStopped(p, item.id, posTicks) }
+                    }
+                }
             }
             player.removeListener(listener)
             player.release()
@@ -402,21 +445,31 @@ fun MobilePlayerScreen(
                 PlayerView(c).apply {
                     useController = false
                     this.player = player
-                    subtitleView?.apply {
-                        val textColor = if (session.subtitleStyle == "yellow") AndroidColor.parseColor("#DEC08F") else AndroidColor.parseColor("#DCD6CB")
-                        val bgColor = if (session.subtitleStyle == "box") AndroidColor.argb(185, 6, 6, 8) else AndroidColor.TRANSPARENT
-                        setStyle(
-                            CaptionStyleCompat(
-                                textColor,
-                                bgColor,
-                                AndroidColor.TRANSPARENT,
-                                CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
-                                AndroidColor.BLACK,
-                                Typeface.DEFAULT_BOLD
-                            )
+                }
+            },
+            update = { pv ->
+                pv.resizeMode = when (aspectMode) {
+                    "fill" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    "zoom" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+                pv.subtitleView?.apply {
+                    setApplyEmbeddedStyles(false)
+                    setApplyEmbeddedFontSizes(false)
+                    val textColor = if (session.subtitleStyle == "yellow") AndroidColor.parseColor("#DEC08F") else AndroidColor.parseColor("#DCD6CB")
+                    val bgColor = if (session.subtitleStyle == "box") AndroidColor.argb(185, 6, 6, 8) else AndroidColor.TRANSPARENT
+                    setStyle(
+                        CaptionStyleCompat(
+                            textColor,
+                            bgColor,
+                            AndroidColor.TRANSPARENT,
+                            CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                            AndroidColor.BLACK,
+                            Typeface.DEFAULT_BOLD
                         )
-                        setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                    }
+                    )
+                    setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
+                    setBottomPaddingFraction(0.08f)
                 }
             },
             modifier = Modifier.fillMaxSize()
@@ -596,6 +649,22 @@ fun MobilePlayerScreen(
                             IconButton(onClick = { openPanel = if (openPanel == "sleep") null else "sleep" }) {
                                 Icon(Icons.Rounded.Bedtime, s.sleepTimer, tint = if (sleepLabel != "Off") CinefinColors.AccentFocus else CinefinColors.TextPrimary)
                             }
+                            MobileChip(
+                                when (aspectMode) {
+                                    "fill" -> if (s.isEnglish) "Fill" else "Rellenar"
+                                    "zoom" -> "Zoom"
+                                    else -> if (s.isEnglish) "Fit" else "Ajustar"
+                                },
+                                aspectMode != "fit"
+                            ) {
+                                val next = when (aspectMode) {
+                                    "fit" -> "fill"
+                                    "fill" -> "zoom"
+                                    else -> "fit"
+                                }
+                                aspectMode = next
+                                onAspectModeChange(next)
+                            }
                             MobileChip("${speed}x", speed != 1f) {
                                 val list = listOf(0.75f, 1f, 1.25f, 1.5f)
                                 speed = list[(list.indexOf(speed) + 1) % list.size]
@@ -663,6 +732,32 @@ fun MobilePlayerScreen(
                         }
                         "subs" -> {
                             EyebrowText(s.subtitles)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    if (s.isEnglish) "Size" else "Tamaño",
+                                    fontSize = 12.sp,
+                                    color = CinefinColors.TextSecondary
+                                )
+                                MobileChip("A-", false) {
+                                    val next = (subtitleSizeSp - 2f).coerceIn(14f, 36f)
+                                    subtitleSizeSp = next
+                                    onSubtitleSizeChange(next)
+                                }
+                                Text(
+                                    "${subtitleSizeSp.toInt()}sp",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CinefinColors.AccentFocus
+                                )
+                                MobileChip("A+", false) {
+                                    val next = (subtitleSizeSp + 2f).coerceIn(14f, 36f)
+                                    subtitleSizeSp = next
+                                    onSubtitleSizeChange(next)
+                                }
+                            }
                             MobileChip("Off", false) {
                                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)

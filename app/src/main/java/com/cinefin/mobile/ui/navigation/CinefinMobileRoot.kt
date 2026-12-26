@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
@@ -35,8 +36,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cinefin.mobile.data.api.ElementumConfig
 import com.cinefin.mobile.data.api.JellyfinRepository
 import com.cinefin.mobile.data.local.SessionPreferences
 import com.cinefin.mobile.data.model.BaseItemDto
@@ -47,9 +50,11 @@ import com.cinefin.mobile.ui.screens.CatalogScreen
 import com.cinefin.mobile.ui.screens.CollectionDetailScreen
 import com.cinefin.mobile.ui.screens.CollectionsScreen
 import com.cinefin.mobile.ui.screens.DetailScreen
+import com.cinefin.mobile.ui.screens.ElementumScreen
 import com.cinefin.mobile.ui.screens.HistoryScreen
 import com.cinefin.mobile.ui.screens.HomeScreen
 import com.cinefin.mobile.ui.screens.LoginScreen
+import com.cinefin.mobile.ui.screens.MobileElementumPlayerScreen
 import com.cinefin.mobile.ui.screens.MobilePlayerScreen
 import com.cinefin.mobile.ui.screens.PersonScreen
 import com.cinefin.mobile.ui.screens.RandomPickerDialog
@@ -75,6 +80,16 @@ private sealed interface MobileRoute {
         val mediaSourceId: String? = null,
         val preferSubs: Boolean = false,
         val fromStart: Boolean = false
+    ) : MobileRoute
+    data object Elementum : MobileRoute
+    data class ElementumPlayer(
+        val title: String,
+        val uri: String,
+        val type: String,
+        val tmdbId: Int,
+        val season: Int? = null,
+        val episode: Int? = null,
+        val streamName: String? = null
     ) : MobileRoute
 }
 
@@ -130,6 +145,8 @@ fun CinefinMobileRoot(
                 mediaSourceId = current.mediaSourceId,
                 preferSubtitles = current.preferSubs,
                 fromStart = current.fromStart,
+                onSubtitleSizeChange = { preferences.updatePlayerSettings(subtitleSizeSp = it) },
+                onAspectModeChange = { preferences.updatePlayerSettings(aspectMode = it) },
                 onExit = ::popBack,
                 onPlayNext = { next ->
                     popBack()
@@ -139,16 +156,43 @@ fun CinefinMobileRoot(
             return@CompositionLocalProvider
         }
 
+        if (current is MobileRoute.ElementumPlayer) {
+            MobileElementumPlayerScreen(
+                config = ElementumConfig(
+                    baseUrl = session.elementumUrl,
+                    username = session.elementumUsername,
+                    password = session.elementumPassword
+                ),
+                title = current.title,
+                uri = current.uri,
+                type = current.type,
+                tmdbId = current.tmdbId,
+                season = current.season,
+                episode = current.episode,
+                streamName = current.streamName,
+                preferredSubLang = session.preferredSubtitleLang,
+                subtitleStyle = session.subtitleStyle,
+                subtitleSizeSp = session.subtitleSizeSp,
+                onSubtitleSizeChange = { preferences.updatePlayerSettings(subtitleSizeSp = it) },
+                onExit = ::popBack
+            )
+            return@CompositionLocalProvider
+        }
+
         BackHandler(enabled = backStack.size > 1) { popBack() }
 
-        val tabs = listOf(
-            NavTab(MobileRoute.Home, Icons.Rounded.Home, strings.navHome),
-            NavTab(MobileRoute.Collections, Icons.Rounded.CollectionsBookmark, strings.navCollections),
-            NavTab(MobileRoute.Catalog, Icons.Rounded.GridView, strings.navCatalog),
-            NavTab(MobileRoute.Search, Icons.Rounded.Search, strings.navSearch),
-            NavTab(MobileRoute.History, Icons.Rounded.History, strings.navHistory),
-            NavTab(MobileRoute.Settings, Icons.Rounded.Settings, strings.navSettings)
-        )
+        val showElementum = session.elementumEnabled && session.elementumUrl.isNotBlank()
+        val tabs = buildList {
+            add(NavTab(MobileRoute.Home, Icons.Rounded.Home, strings.navHome))
+            add(NavTab(MobileRoute.Collections, Icons.Rounded.CollectionsBookmark, strings.navCollections))
+            add(NavTab(MobileRoute.Catalog, Icons.Rounded.GridView, strings.navCatalog))
+            add(NavTab(MobileRoute.Search, Icons.Rounded.Search, strings.navSearch))
+            if (showElementum) {
+                add(NavTab(MobileRoute.Elementum, Icons.Rounded.CloudQueue, "Elementum"))
+            }
+            add(NavTab(MobileRoute.History, Icons.Rounded.History, strings.navHistory))
+            add(NavTab(MobileRoute.Settings, Icons.Rounded.Settings, strings.navSettings))
+        }
 
         BoxWithConstraints(Modifier.fillMaxSize().background(CinefinColors.Background)) {
             val useRail = maxWidth >= 600.dp
@@ -238,7 +282,29 @@ fun CinefinMobileRoot(
                             onBack = ::popBack,
                             onOpenItem = { navigate(MobileRoute.Detail(it.id)) }
                         )
-                        is MobileRoute.Player -> Unit
+                        is MobileRoute.Elementum -> ElementumScreen(
+                            config = ElementumConfig(
+                                baseUrl = session.elementumUrl,
+                                username = session.elementumUsername,
+                                password = session.elementumPassword
+                            ),
+                            favorites = remember(session.elementumFavoritesJson) { preferences.getElementumFavorites() },
+                            onToggleFavorite = { preferences.toggleElementumFavorite(it) },
+                            onPlayStream = { title, uri, type, tmdbId, season, episode, streamName ->
+                                navigate(
+                                    MobileRoute.ElementumPlayer(
+                                        title = title,
+                                        uri = uri,
+                                        type = type,
+                                        tmdbId = tmdbId,
+                                        season = season,
+                                        episode = episode,
+                                        streamName = streamName
+                                    )
+                                )
+                            }
+                        )
+                        is MobileRoute.Player, is MobileRoute.ElementumPlayer -> Unit
                     }
                 }
             }
@@ -282,7 +348,7 @@ fun CinefinMobileRoot(
                                     selected = selected,
                                     onClick = { navigate(tab.route, clearToRoot = true) },
                                     icon = { Icon(tab.icon, tab.label) },
-                                    label = { Text(tab.label, fontSize = 9.sp, maxLines = 1) },
+                                    label = { Text(tab.label, fontSize = 8.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = CinefinColors.AccentFocus,
                                         selectedTextColor = CinefinColors.AccentFocus,

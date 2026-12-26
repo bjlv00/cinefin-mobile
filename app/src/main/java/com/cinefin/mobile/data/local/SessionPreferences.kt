@@ -47,7 +47,13 @@ data class SessionState(
     // UI & Screensaver
     val screensaverMinutes: Int = 5,
     val showRatingsOnCards: Boolean = true,
-    val appLanguage: String = "es" // es, en
+    val appLanguage: String = "es", // es, en
+    // Optional standalone Elementum server (generic BYO-server integration, off by default)
+    val elementumEnabled: Boolean = false,
+    val elementumUrl: String = "",
+    val elementumUsername: String = "",
+    val elementumPassword: String = "",
+    val elementumFavoritesJson: String = "[]"
 ) {
     val isAuthenticated: Boolean
         get() = serverUrl.isNotBlank() && accessToken.isNotBlank() && userId.isNotBlank()
@@ -131,7 +137,12 @@ class SessionPreferences(context: Context) {
             subtitleStyle = prefs.getString(KEY_SUB_STYLE, "shadow") ?: "shadow",
             screensaverMinutes = prefs.getInt(KEY_SCREENSAVER_MINUTES, 5),
             showRatingsOnCards = prefs.getBoolean(KEY_SHOW_RATINGS_CARDS, true),
-            appLanguage = prefs.getString(KEY_APP_LANGUAGE, "es") ?: "es"
+            appLanguage = prefs.getString(KEY_APP_LANGUAGE, "es") ?: "es",
+            elementumEnabled = prefs.getBoolean(KEY_ELEMENTUM_ENABLED, false),
+            elementumUrl = prefs.getString(KEY_ELEMENTUM_URL, "") ?: "",
+            elementumUsername = prefs.getString(KEY_ELEMENTUM_USER, "") ?: "",
+            elementumPassword = prefs.getString(KEY_ELEMENTUM_PASS, "") ?: "",
+            elementumFavoritesJson = prefs.getString(KEY_ELEMENTUM_FAVORITES, "[]") ?: "[]"
         )
     }
 
@@ -228,6 +239,78 @@ class SessionPreferences(context: Context) {
         _state.value = readState()
     }
 
+    fun updateElementumSettings(
+        enabled: Boolean = current.elementumEnabled,
+        url: String = current.elementumUrl,
+        username: String = current.elementumUsername,
+        password: String = current.elementumPassword
+    ) {
+        prefs.edit()
+            .putBoolean(KEY_ELEMENTUM_ENABLED, enabled)
+            .putString(KEY_ELEMENTUM_URL, url.trim())
+            .putString(KEY_ELEMENTUM_USER, username.trim())
+            .putString(KEY_ELEMENTUM_PASS, password)
+            .apply()
+        _state.value = readState()
+    }
+
+    fun getElementumFavorites(): List<com.cinefin.mobile.data.api.ElementumMediaItem> {
+        val raw = prefs.getString(KEY_ELEMENTUM_FAVORITES, "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optInt("tmdbId", 0)
+                val title = o.optString("title", "")
+                if (id <= 0 || title.isBlank()) null
+                else com.cinefin.mobile.data.api.ElementumMediaItem(
+                    tmdbId = id,
+                    type = o.optString("type", "movie"),
+                    title = title,
+                    year = o.optInt("year", 0).takeIf { it > 0 },
+                    overview = o.optString("overview", "").takeIf { it.isNotBlank() },
+                    rating = o.optDouble("rating", 0.0).toFloat().takeIf { it > 0f },
+                    posterUrl = o.optString("posterUrl", "").takeIf { it.isNotBlank() },
+                    backdropUrl = o.optString("backdropUrl", "").takeIf { it.isNotBlank() }
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun isElementumFavorite(type: String, tmdbId: Int): Boolean {
+        return getElementumFavorites().any { it.type == type && it.tmdbId == tmdbId }
+    }
+
+    fun toggleElementumFavorite(item: com.cinefin.mobile.data.api.ElementumMediaItem): Boolean {
+        val list = getElementumFavorites().toMutableList()
+        val existingIdx = list.indexOfFirst { it.type == item.type && it.tmdbId == item.tmdbId }
+        val added = if (existingIdx >= 0) {
+            list.removeAt(existingIdx)
+            false
+        } else {
+            list.add(0, item)
+            true
+        }
+        val arr = JSONArray()
+        list.forEach { m ->
+            arr.put(
+                JSONObject().apply {
+                    put("tmdbId", m.tmdbId)
+                    put("type", m.type)
+                    put("title", m.title)
+                    put("year", m.year ?: 0)
+                    put("overview", m.overview ?: "")
+                    put("rating", (m.rating ?: 0f).toDouble())
+                    put("posterUrl", m.posterUrl ?: "")
+                    put("backdropUrl", m.backdropUrl ?: "")
+                }
+            )
+        }
+        prefs.edit().putString(KEY_ELEMENTUM_FAVORITES, arr.toString()).apply()
+        _state.value = readState()
+        return added
+    }
+
     fun clearSession(keepServerUrl: Boolean = true, removeFromSaved: Boolean = false) {
         val currentUser = current.userId
         val currentServer = current.serverUrl
@@ -274,5 +357,10 @@ class SessionPreferences(context: Context) {
         private const val KEY_SCREENSAVER_MINUTES = "screensaver_minutes"
         private const val KEY_SHOW_RATINGS_CARDS = "show_ratings_cards"
         private const val KEY_APP_LANGUAGE = "app_language"
+        private const val KEY_ELEMENTUM_ENABLED = "elementum_enabled"
+        private const val KEY_ELEMENTUM_URL = "elementum_url"
+        private const val KEY_ELEMENTUM_USER = "elementum_user"
+        private const val KEY_ELEMENTUM_PASS = "elementum_pass"
+        private const val KEY_ELEMENTUM_FAVORITES = "elementum_favorites"
     }
 }

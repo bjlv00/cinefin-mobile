@@ -79,7 +79,7 @@ fun HomeScreen(
 ) {
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
-    var feed by remember { mutableStateOf<HomeFeedData?>(null) }
+    var feed by remember { mutableStateOf<HomeFeedData?>(repository.loadCachedHomeFeed()) }
     var error by remember { mutableStateOf<String?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
     var refreshKey by remember { mutableIntStateOf(0) }
@@ -90,7 +90,7 @@ fun HomeScreen(
         scope.launch {
             repository.getHomeFeed()
                 .onSuccess { feed = it }
-                .onFailure { error = it.message }
+                .onFailure { if (feed == null) error = it.message }
             isRefreshing = false
         }
     }

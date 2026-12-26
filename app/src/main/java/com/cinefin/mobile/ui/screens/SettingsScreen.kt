@@ -22,23 +22,36 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
+import com.cinefin.mobile.BuildConfig
+import com.cinefin.mobile.data.api.AppReleaseInfo
+import com.cinefin.mobile.data.api.ElementumClient
+import com.cinefin.mobile.data.api.ElementumConfig
+import com.cinefin.mobile.data.api.GitHubUpdater
 import com.cinefin.mobile.data.local.SavedProfile
 import com.cinefin.mobile.data.local.SessionPreferences
 import com.cinefin.mobile.data.local.SessionState
@@ -47,6 +60,7 @@ import com.cinefin.mobile.ui.components.EyebrowText
 import com.cinefin.mobile.ui.components.MobileChip
 import com.cinefin.mobile.ui.i18n.LocalStrings
 import com.cinefin.mobile.ui.theme.CinefinColors
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalCoilApi::class)
 @Composable
@@ -60,8 +74,24 @@ fun SettingsScreen(
 ) {
     val s = LocalStrings.current
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var cacheMsg by remember { mutableStateOf<String?>(null) }
     var showLicense by remember { mutableStateOf(false) }
+
+    // Elementum optional config state
+    var elEnabled by remember(session.elementumEnabled) { mutableStateOf(session.elementumEnabled) }
+    var elUrl by remember(session.elementumUrl) { mutableStateOf(session.elementumUrl) }
+    var elUser by remember(session.elementumUsername) { mutableStateOf(session.elementumUsername) }
+    var elPass by remember(session.elementumPassword) { mutableStateOf(session.elementumPassword) }
+    var elStatus by remember { mutableStateOf<String?>(null) }
+    var elTesting by remember { mutableStateOf(false) }
+
+    // GitHub updater state
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateInfo by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var updateStatus by remember { mutableStateOf<String?>(null) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var downloadPct by remember { mutableIntStateOf(0) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(CinefinColors.Background).statusBarsPadding(),
@@ -211,11 +241,178 @@ fun SettingsScreen(
             }
         }
 
+        // Optional standalone Elementum server
+        item {
+            SettingsCard(if (s.isEnglish) "Elementum (optional)" else "Elementum (opcional)") {
+                Text(
+                    if (s.isEnglish) "Connect to your own Elementum server (separate from Jellyfin). Disabled by default; no indexers or scrapers are bundled."
+                    else "Conéctate a tu propio servidor Elementum (separado de Jellyfin). Desactivado por defecto; no incluye indexadores ni scrapers.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CinefinColors.TextMuted
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MobileChip(if (s.isEnglish) "Disabled" else "Desactivado", !elEnabled) {
+                        elEnabled = false
+                        preferences.updateElementumSettings(enabled = false, url = elUrl, username = elUser, password = elPass)
+                        elStatus = if (s.isEnglish) "Elementum disabled" else "Elementum desactivado"
+                    }
+                    MobileChip(if (s.isEnglish) "Enabled" else "Activado", elEnabled) {
+                        elEnabled = true
+                        preferences.updateElementumSettings(enabled = true, url = elUrl, username = elUser, password = elPass)
+                    }
+                }
+                if (elEnabled) {
+                    val tfColors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CinefinColors.AccentFocus,
+                        unfocusedBorderColor = CinefinColors.Border,
+                        focusedTextColor = CinefinColors.TextPrimary,
+                        unfocusedTextColor = CinefinColors.TextPrimary,
+                        focusedContainerColor = CinefinColors.SurfaceElevated,
+                        unfocusedContainerColor = CinefinColors.SurfaceElevated,
+                        cursorColor = CinefinColors.AccentFocus
+                    )
+                    OutlinedTextField(
+                        value = elUrl,
+                        onValueChange = { elUrl = it },
+                        label = { Text(if (s.isEnglish) "Server URL (e.g. http://192.168.1.50:65220)" else "URL del servidor (ej. http://192.168.1.50:65220)") },
+                        singleLine = true,
+                        colors = tfColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = elUser,
+                        onValueChange = { elUser = it },
+                        label = { Text(if (s.isEnglish) "Username (optional)" else "Usuario (opcional)") },
+                        singleLine = true,
+                        colors = tfColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = elPass,
+                        onValueChange = { elPass = it },
+                        label = { Text(if (s.isEnglish) "Password (optional)" else "Contraseña (opcional)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        colors = tfColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CinefinButton(
+                            text = if (s.isEnglish) "Save" else "Guardar",
+                            primary = true,
+                            onClick = {
+                                preferences.updateElementumSettings(enabled = elEnabled, url = elUrl, username = elUser, password = elPass)
+                                elStatus = if (s.isEnglish) "Saved" else "Guardado"
+                            }
+                        )
+                        CinefinButton(
+                            text = if (elTesting) (if (s.isEnglish) "Testing…" else "Probando…") else (if (s.isEnglish) "Test connection" else "Probar conexión"),
+                            enabled = !elTesting && elUrl.isNotBlank(),
+                            onClick = {
+                                preferences.updateElementumSettings(enabled = elEnabled, url = elUrl, username = elUser, password = elPass)
+                                elTesting = true
+                                elStatus = null
+                                scope.launch {
+                                    ElementumClient.testConnection(
+                                        ElementumConfig(elUrl, elUser, elPass)
+                                    ).onSuccess { ver ->
+                                        elStatus = if (s.isEnglish) "Connected · Elementum $ver" else "Conectado · Elementum $ver"
+                                    }.onFailure { err ->
+                                        elStatus = err.message ?: (if (s.isEnglish) "Connection error" else "Error de conexión")
+                                    }
+                                    elTesting = false
+                                }
+                            }
+                        )
+                    }
+                }
+                elStatus?.let {
+                    Text(it, fontSize = 12.sp, color = CinefinColors.Accent)
+                }
+            }
+        }
+
+        // Updates
+        item {
+            SettingsCard(if (s.isEnglish) "Updates" else "Actualizaciones") {
+                Text(
+                    "Cinefin Mobile v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CinefinButton(
+                        text = if (checkingUpdate) (if (s.isEnglish) "Checking…" else "Comprobando…") else (if (s.isEnglish) "Check for updates" else "Buscar actualizaciones"),
+                        icon = Icons.Rounded.SystemUpdate,
+                        enabled = !checkingUpdate && !downloadingUpdate,
+                        onClick = {
+                            checkingUpdate = true
+                            updateStatus = null
+                            scope.launch {
+                                GitHubUpdater.checkLatestRelease(BuildConfig.VERSION_NAME)
+                                    .onSuccess { info ->
+                                        updateInfo = info
+                                        updateStatus = if (info.isNewer) {
+                                            if (s.isEnglish) "New version available: ${info.tagName}" else "Nueva versión disponible: ${info.tagName}"
+                                        } else {
+                                            if (s.isEnglish) "You are up to date (${info.tagName})" else "Ya tienes la última versión (${info.tagName})"
+                                        }
+                                    }
+                                    .onFailure { err ->
+                                        updateStatus = err.message ?: (if (s.isEnglish) "Check failed" else "Error al comprobar")
+                                    }
+                                checkingUpdate = false
+                            }
+                        }
+                    )
+                    val avail = updateInfo
+                    if (avail != null && avail.isNewer && !avail.apkUrl.isNullOrBlank()) {
+                        CinefinButton(
+                            text = if (downloadingUpdate) "${downloadPct}%" else (if (s.isEnglish) "Download & install" else "Descargar e instalar"),
+                            icon = Icons.Rounded.Download,
+                            primary = true,
+                            enabled = !downloadingUpdate,
+                            onClick = {
+                                downloadingUpdate = true
+                                downloadPct = 0
+                                scope.launch {
+                                    GitHubUpdater.downloadApk(
+                                        context = ctx,
+                                        apkUrl = avail.apkUrl,
+                                        onProgress = { downloadPct = it }
+                                    ).onSuccess { file ->
+                                        val ok = GitHubUpdater.launchInstaller(ctx, file)
+                                        if (!ok) {
+                                            updateStatus = if (s.isEnglish) "Allow installs from this source and tap again" else "Permite instalar desde esta fuente y vuelve a pulsar"
+                                        }
+                                    }.onFailure { err ->
+                                        updateStatus = err.message ?: "Error"
+                                    }
+                                    downloadingUpdate = false
+                                }
+                            }
+                        )
+                    }
+                }
+                if (downloadingUpdate) {
+                    LinearProgressIndicator(
+                        progress = { (downloadPct / 100f).coerceIn(0f, 1f) },
+                        color = CinefinColors.Accent,
+                        trackColor = CinefinColors.SurfaceElevated,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                updateStatus?.let { Text(it, fontSize = 12.sp, color = CinefinColors.Accent) }
+                updateInfo?.takeIf { it.isNewer && it.releaseNotes.isNotBlank() }?.let {
+                    Text(it.releaseNotes.take(400), fontSize = 11.sp, color = CinefinColors.TextMuted)
+                }
+            }
+        }
+
         // License
         item {
             SettingsCard(s.licenseSection) {
                 Text(
-                    "Cinefin Mobile · GNU GPL v3.0",
+                    "Cinefin Mobile v${BuildConfig.VERSION_NAME} · GNU GPL v3.0",
                     style = MaterialTheme.typography.titleMedium
                 )
                 Text(
