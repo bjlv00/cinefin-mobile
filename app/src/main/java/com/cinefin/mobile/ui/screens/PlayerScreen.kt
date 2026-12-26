@@ -157,6 +157,7 @@ fun MobilePlayerScreen(
     var subtitleSizeSp by remember(session.subtitleSizeSp) { mutableFloatStateOf(session.subtitleSizeSp.coerceIn(14f, 36f)) }
     var aspectMode by remember(session.aspectMode) { mutableStateOf(session.aspectMode) }
     var hasStopped by remember { mutableStateOf(false) }
+    var appliedInitialSub by remember { mutableStateOf(false) }
     var sleepLabel by remember { mutableStateOf("Off") }
     var sleepEndAtMs by remember { mutableLongStateOf(0L) }
     var sleepOnEnd by remember { mutableStateOf(false) }
@@ -337,12 +338,40 @@ fun MobilePlayerScreen(
             }
             override fun onTracksChanged(tracks: Tracks) {
                 trackVersion++
-                // Default subtitle behavior when playWithSubs clicked
-                if (preferSubtitles) {
-                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                        .setPreferredTextLanguage(session.preferredSubtitleLang)
-                        .build()
+                // Default subtitle behavior when playWithSubs clicked: always prefer COMPLETE (non-forced) tracks
+                if (preferSubtitles && !appliedInitialSub) {
+                    val candidates = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                        .flatMap { g -> (0 until g.length).map { i -> g to i } }
+                    if (candidates.isNotEmpty()) {
+                        appliedInitialSub = true
+                        val pref = session.preferredSubtitleLang.lowercase().take(2)
+                        val isForced: (androidx.media3.common.Format) -> Boolean = { f ->
+                            val lbl = (f.label ?: "").lowercase()
+                            (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 ||
+                                lbl.contains("forced") || lbl.contains("forzad") || lbl.contains("signs") || lbl.contains("songs") ||
+                                lbl.contains("carteles") || lbl.contains("letreros")
+                        }
+                        val matchesLang: (androidx.media3.common.Format, String) -> Boolean = { f, code ->
+                            val fl = (f.language ?: "").lowercase()
+                            val lbl = (f.label ?: "").lowercase()
+                            when (code) {
+                                "es", "sp" -> fl.startsWith("es") || fl.startsWith("sp") || lbl.contains("español") || lbl.contains("spanish") || lbl.contains("castellano") || lbl.contains("latino")
+                                else -> fl.startsWith(code)
+                            }
+                        }
+                        val full = candidates.filterNot { (g, i) -> isForced(g.getTrackFormat(i)) }
+                        val chosen = full.firstOrNull { (g, i) -> matchesLang(g.getTrackFormat(i), pref) }
+                            ?: full.firstOrNull { (g, i) -> matchesLang(g.getTrackFormat(i), "es") }
+                            ?: full.firstOrNull()
+                            ?: candidates.firstOrNull { (g, i) -> matchesLang(g.getTrackFormat(i), pref) }
+                            ?: candidates.firstOrNull()
+                        if (chosen != null) {
+                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .setOverrideForType(TrackSelectionOverride(chosen.first.mediaTrackGroup, chosen.second))
+                                .build()
+                        }
+                    }
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
