@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +87,7 @@ import com.cinefin.mobile.ui.components.MobileChip
 import com.cinefin.mobile.ui.i18n.LocalStrings
 import com.cinefin.mobile.ui.theme.CinefinColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 private enum class MobileElTab { DISCOVER, SEARCH, FAVORITES, QUEUE }
@@ -106,22 +110,42 @@ fun ElementumScreen(
     var filter by remember { mutableStateOf("movies_popular") }
     var discoverItems by remember { mutableStateOf<List<ElementumMediaItem>>(emptyList()) }
     var discoverLoading by remember { mutableStateOf(false) }
+    var discoverLoadingMore by remember { mutableStateOf(false) }
+    var discoverPage by remember { mutableIntStateOf(1) }
+    var discoverTotalPages by remember { mutableIntStateOf(0) }
+    var discoverHasMore by remember { mutableStateOf(false) }
+    var discoverGen by remember { mutableIntStateOf(0) }
     var discoverErr by remember { mutableStateOf<String?>(null) }
+    val discoverGridState = rememberLazyGridState()
 
     var query by remember { mutableStateOf("") }
     var searchType by remember { mutableStateOf("movie") }
     var searchItems by remember { mutableStateOf<List<ElementumMediaItem>>(emptyList()) }
     var searchLoading by remember { mutableStateOf(false) }
+    var searchLoadingMore by remember { mutableStateOf(false) }
+    var searchPage by remember { mutableIntStateOf(1) }
+    var searchTotalPages by remember { mutableIntStateOf(0) }
+    var searchHasMore by remember { mutableStateOf(false) }
+    var searchGen by remember { mutableIntStateOf(0) }
     var searchErr by remember { mutableStateOf<String?>(null) }
     var hasSearched by remember { mutableStateOf(false) }
+    val searchGridState = rememberLazyGridState()
 
     var torrents by remember { mutableStateOf<List<ElementumTorrent>>(emptyList()) }
     var queueLoading by remember { mutableStateOf(false) }
     var queueErr by remember { mutableStateOf<String?>(null) }
     var queueTick by remember { mutableIntStateOf(0) }
 
-    fun loadDiscover() {
-        discoverLoading = true; discoverErr = null
+    fun loadDiscover(reset: Boolean = true) {
+        if (!reset && (discoverLoading || discoverLoadingMore || !discoverHasMore)) return
+        val targetPage = if (reset) 1 else discoverPage + 1
+        val gen = if (reset) ++discoverGen else discoverGen
+        if (reset) {
+            discoverLoading = true; discoverErr = null
+            discoverHasMore = false; discoverTotalPages = 0; discoverPage = 1; discoverItems = emptyList()
+        } else {
+            discoverLoadingMore = true
+        }
         val (media, list) = when (filter) {
             "movies_trending" -> "movies" to "trending"
             "movies_top" -> "movies" to "top_rated"
@@ -130,22 +154,58 @@ fun ElementumScreen(
             else -> "movies" to "popular"
         }
         scope.launch {
-            ElementumClient.getList(config, media, list, lang = lang)
-                .onSuccess { discoverItems = it }
-                .onFailure { discoverErr = it.message ?: "Error" }
-            discoverLoading = false
+            if (reset) runCatching { discoverGridState.scrollToItem(0) }
+            ElementumClient.getListPage(config, media, list, lang = lang, page = targetPage)
+                .onSuccess { pageRes ->
+                    if (gen != discoverGen) return@onSuccess
+                    val existing = if (reset) HashSet<String>() else discoverItems.mapTo(HashSet()) { "${it.type}-${it.tmdbId}" }
+                    val added = pageRes.items.filter { existing.add("${it.type}-${it.tmdbId}") }
+                    discoverItems = if (reset) pageRes.items else discoverItems + added
+                    discoverPage = pageRes.page
+                    discoverTotalPages = pageRes.totalPages
+                    discoverHasMore = pageRes.hasMore && (reset || added.isNotEmpty())
+                }
+                .onFailure {
+                    if (gen != discoverGen) return@onFailure
+                    if (reset) discoverErr = it.message ?: "Error" else discoverHasMore = false
+                }
+            if (gen == discoverGen) {
+                discoverLoading = false; discoverLoadingMore = false
+            }
         }
     }
 
-    fun runSearch() {
+    fun runSearch(reset: Boolean = true) {
         val q = query.trim()
         if (q.length < 2) return
-        searchLoading = true; searchErr = null; hasSearched = true
+        if (!reset && (searchLoading || searchLoadingMore || !searchHasMore)) return
+        val targetPage = if (reset) 1 else searchPage + 1
+        val gen = if (reset) ++searchGen else searchGen
+        if (reset) {
+            searchLoading = true; searchErr = null; hasSearched = true
+            searchHasMore = false; searchTotalPages = 0; searchPage = 1; searchItems = emptyList()
+        } else {
+            searchLoadingMore = true
+        }
         scope.launch {
-            ElementumClient.search(config, q, searchType, lang = lang)
-                .onSuccess { searchItems = it }
-                .onFailure { searchErr = it.message ?: "Error" }
-            searchLoading = false
+            if (reset) runCatching { searchGridState.scrollToItem(0) }
+            ElementumClient.searchPage(config, q, searchType, lang = lang, page = targetPage)
+                .onSuccess { pageRes ->
+                    if (gen != searchGen) return@onSuccess
+                    val existing = if (reset) HashSet<String>() else searchItems.mapTo(HashSet()) { "${it.type}-${it.tmdbId}" }
+                    val added = pageRes.items.filter { existing.add("${it.type}-${it.tmdbId}") }
+                    searchItems = if (reset) pageRes.items else searchItems + added
+                    searchPage = pageRes.page
+                    searchTotalPages = pageRes.totalPages
+                    searchHasMore = pageRes.hasMore && (reset || added.isNotEmpty())
+                }
+                .onFailure {
+                    if (gen != searchGen) return@onFailure
+                    if (reset) searchErr = it.message ?: "Error" else searchHasMore = false
+                }
+            if (gen == searchGen) {
+                searchLoading = false; searchLoadingMore = false
+            }
         }
     }
 
@@ -201,8 +261,17 @@ fun ElementumScreen(
                 }
                 when {
                     discoverLoading && discoverItems.isEmpty() -> LoadingView(if (s.isEnglish) "Connecting…" else "Conectando…")
-                    discoverErr != null && discoverItems.isEmpty() -> ErrorView(discoverErr ?: "Error", s.retry) { loadDiscover() }
-                    else -> MobileElementumGrid(discoverItems) { selected = it }
+                    discoverErr != null && discoverItems.isEmpty() -> ErrorView(discoverErr ?: "Error", s.retry) { loadDiscover(reset = true) }
+                    else -> MobileElementumGrid(
+                        items = discoverItems,
+                        gridState = discoverGridState,
+                        loadingMore = discoverLoadingMore,
+                        hasMore = discoverHasMore,
+                        currentPage = discoverPage,
+                        totalPages = discoverTotalPages,
+                        onLoadMore = { loadDiscover(reset = false) },
+                        onSelect = { selected = it }
+                    )
                 }
             }
 
@@ -241,9 +310,18 @@ fun ElementumScreen(
                 Spacer(Modifier.height(6.dp))
                 when {
                     searchLoading && searchItems.isEmpty() -> LoadingView(if (s.isEnglish) "Searching…" else "Buscando…")
-                    searchErr != null -> ErrorView(searchErr ?: "Error", s.retry) { runSearch() }
+                    searchErr != null && searchItems.isEmpty() -> ErrorView(searchErr ?: "Error", s.retry) { runSearch(reset = true) }
                     hasSearched && searchItems.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (s.isEnglish) "No results." else "Sin resultados.", color = CinefinColors.TextSecondary) }
-                    else -> MobileElementumGrid(searchItems) { selected = it }
+                    else -> MobileElementumGrid(
+                        items = searchItems,
+                        gridState = searchGridState,
+                        loadingMore = searchLoadingMore,
+                        hasMore = searchHasMore,
+                        currentPage = searchPage,
+                        totalPages = searchTotalPages,
+                        onLoadMore = { runSearch(reset = false) },
+                        onSelect = { selected = it }
+                    )
                 }
             }
 
@@ -320,9 +398,37 @@ fun ElementumScreen(
 }
 
 @Composable
-private fun MobileElementumGrid(items: List<ElementumMediaItem>, onSelect: (ElementumMediaItem) -> Unit) {
+private fun MobileElementumGrid(
+    items: List<ElementumMediaItem>,
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState = rememberLazyGridState(),
+    loadingMore: Boolean = false,
+    hasMore: Boolean = false,
+    currentPage: Int = 1,
+    totalPages: Int = 0,
+    onLoadMore: (() -> Unit)? = null,
+    onSelect: (ElementumMediaItem) -> Unit
+) {
     val ctx = LocalContext.current
+    val s = LocalStrings.current
+
+    if (onLoadMore != null) {
+        LaunchedEffect(gridState, hasMore, loadingMore, items.size) {
+            snapshotFlow {
+                val info = gridState.layoutInfo
+                val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                last to info.totalItemsCount
+            }
+                .distinctUntilChanged()
+                .collect { (last, total) ->
+                    if (hasMore && !loadingMore && total > 0 && last >= total - 8) {
+                        onLoadMore()
+                    }
+                }
+        }
+    }
+
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Adaptive(112.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -348,6 +454,35 @@ private fun MobileElementumGrid(items: List<ElementumMediaItem>, onSelect: (Elem
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item.year?.let { Text("$it", fontSize = 10.sp, color = CinefinColors.TextMuted) }
                     item.rating?.let { Text("★ ${"%.1f".format(it)}", fontSize = 10.sp, color = CinefinColors.Gold) }
+                }
+            }
+        }
+        if (loadingMore || (!hasMore && items.isNotEmpty() && totalPages > 1)) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (loadingMore) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CinefinFilmReelLoader(size = 22.dp)
+                            Text(
+                                text = if (s.isEnglish) "Loading page ${currentPage + 1}…" else "Cargando página ${currentPage + 1}…",
+                                fontSize = 12.sp,
+                                color = CinefinColors.TextSecondary
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = if (s.isEnglish) "Page $currentPage of $totalPages · ${items.size} titles"
+                            else "Página $currentPage de $totalPages · ${items.size} títulos",
+                            fontSize = 12.sp,
+                            color = CinefinColors.TextMuted
+                        )
+                    }
                 }
             }
         }
