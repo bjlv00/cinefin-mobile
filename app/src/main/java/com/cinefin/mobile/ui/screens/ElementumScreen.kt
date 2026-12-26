@@ -146,16 +146,18 @@ fun ElementumScreen(
         } else {
             discoverLoadingMore = true
         }
-        val (media, list) = when (filter) {
-            "movies_trending" -> "movies" to "trending"
-            "movies_top" -> "movies" to "top_rated"
-            "shows_popular" -> "shows" to "popular"
-            "shows_on_air" -> "shows" to "on_the_air"
-            else -> "movies" to "popular"
+        val (media, list, genre) = when (filter) {
+            "movies_trending" -> Triple("movies", "trending", null)
+            "movies_top" -> Triple("movies", "top_rated", null)
+            "movies_docs" -> Triple("movies", "by_genre", 99)
+            "shows_popular" -> Triple("shows", "popular", null)
+            "shows_on_air" -> Triple("shows", "on_the_air", null)
+            "shows_docs" -> Triple("shows", "by_genre", 99)
+            else -> Triple("movies", "popular", null)
         }
         scope.launch {
             if (reset) runCatching { discoverGridState.scrollToItem(0) }
-            ElementumClient.getListPage(config, media, list, lang = lang, page = targetPage)
+            ElementumClient.getListPage(config, media, list, lang = lang, page = targetPage, genre = genre)
                 .onSuccess { pageRes ->
                     if (gen != discoverGen) return@onSuccess
                     val existing = if (reset) HashSet<String>() else discoverItems.mapTo(HashSet()) { "${it.type}-${it.tmdbId}" }
@@ -256,8 +258,10 @@ fun ElementumScreen(
                     item { MobileChip(if (s.isEnglish) "Popular movies" else "Películas populares", filter == "movies_popular") { filter = "movies_popular" } }
                     item { MobileChip(if (s.isEnglish) "Trending" else "Tendencias", filter == "movies_trending") { filter = "movies_trending" } }
                     item { MobileChip(if (s.isEnglish) "Top rated" else "Mejor valoradas", filter == "movies_top") { filter = "movies_top" } }
+                    item { MobileChip(if (s.isEnglish) "Documentaries" else "Documentales", filter == "movies_docs") { filter = "movies_docs" } }
                     item { MobileChip(if (s.isEnglish) "Popular series" else "Series populares", filter == "shows_popular") { filter = "shows_popular" } }
                     item { MobileChip(if (s.isEnglish) "On air" else "En emisión", filter == "shows_on_air") { filter = "shows_on_air" } }
+                    item { MobileChip(if (s.isEnglish) "Docuseries" else "Docuseries", filter == "shows_docs") { filter = "shows_docs" } }
                 }
                 when {
                     discoverLoading && discoverItems.isEmpty() -> LoadingView(if (s.isEnglish) "Connecting…" else "Conectando…")

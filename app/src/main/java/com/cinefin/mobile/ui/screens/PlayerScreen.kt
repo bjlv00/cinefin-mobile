@@ -30,9 +30,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -702,7 +704,11 @@ fun MobilePlayerScreen(
         if (openPanel != null) {
             val tracks = remember(trackVersion) { player.currentTracks }
             Surface(
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 96.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(start = 16.dp, top = 56.dp, end = 16.dp, bottom = 96.dp)
+                    .widthIn(max = 380.dp)
+                    .heightIn(max = 260.dp),
                 shape = RoundedCornerShape(12.dp),
                 color = Color(0xF00D0E12),
                 border = BorderStroke(1.dp, CinefinColors.Border)

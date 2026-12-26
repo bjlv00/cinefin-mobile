@@ -26,15 +26,18 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
@@ -386,7 +389,17 @@ fun MobileElementumPlayerScreen(
         if (panel != MobElPanel.NONE) {
             val tracks = remember(trackVer) { player.currentTracks }
             Box(Modifier.fillMaxSize().background(Color.Black.copy(0.75f)).padding(16.dp), contentAlignment = Alignment.Center) {
-                Surface(Modifier.fillMaxWidth().then(if (panel == MobElPanel.OS_SEARCH) Modifier.fillMaxHeight(0.88f) else Modifier), shape = RoundedCornerShape(14.dp), color = CinefinColors.Surface, border = BorderStroke(1.dp, CinefinColors.Border)) {
+                Surface(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (panel == MobElPanel.OS_SEARCH) Modifier.fillMaxHeight(0.88f)
+                            else Modifier.heightIn(max = 520.dp)
+                        ),
+                    shape = RoundedCornerShape(14.dp),
+                    color = CinefinColors.Surface,
+                    border = BorderStroke(1.dp, CinefinColors.Border)
+                ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         when (panel) {
                             MobElPanel.AUDIO -> {
@@ -394,10 +407,12 @@ fun MobileElementumPlayerScreen(
                                     Text(s.audio, style = MaterialTheme.typography.titleLarge)
                                     IconButton(onClick = { panel = MobElPanel.NONE }) { Icon(Icons.Rounded.Close, s.close, tint = CinefinColors.TextPrimary) }
                                 }
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.forEach { g ->
-                                        for (i in 0 until g.length) MobileChip(fmtTrack(g.getTrackFormat(i), true, i), g.isTrackSelected(i)) {
-                                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build(); panel = MobElPanel.NONE
+                                Box(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.forEach { g ->
+                                            for (i in 0 until g.length) MobileChip(fmtTrack(g.getTrackFormat(i), true, i), g.isTrackSelected(i)) {
+                                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build(); panel = MobElPanel.NONE
+                                            }
                                         }
                                     }
                                 }
@@ -414,15 +429,27 @@ fun MobileElementumPlayerScreen(
                                     Text("${liveSubSize.toInt()} sp", color = CinefinColors.AccentFocus, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                     CinefinButton("A+", { val n = (liveSubSize + 2f).coerceAtMost(36f); liveSubSize = n; onSubtitleSizeChange(n) })
                                 }
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    MobileChip(if (s.isEnglish) "Off" else "Desactivados", player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
-                                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build(); activeSubStatus = "Off"; panel = MobElPanel.NONE
-                                    }
-                                    tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.forEach { g ->
-                                        for (i in 0 until g.length) {
-                                            val lbl = fmtTrack(g.getTrackFormat(i), false, i)
-                                            MobileChip(lbl, g.isTrackSelected(i)) {
-                                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build(); activeSubStatus = lbl; panel = MobElPanel.NONE
+                                val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                                val textTrackCount = textGroups.sumOf { it.length }
+                                if (textTrackCount > 0) {
+                                    Text(
+                                        text = if (s.isEnglish) "$textTrackCount tracks (scroll to see all)"
+                                        else "$textTrackCount pistas (desliza para ver todas)",
+                                        fontSize = 11.sp,
+                                        color = CinefinColors.TextMuted
+                                    )
+                                }
+                                Box(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        MobileChip(if (s.isEnglish) "Off" else "Desactivados", player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
+                                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build(); activeSubStatus = "Off"; panel = MobElPanel.NONE
+                                        }
+                                        textGroups.forEach { g ->
+                                            for (i in 0 until g.length) {
+                                                val lbl = fmtTrack(g.getTrackFormat(i), false, i)
+                                                MobileChip(lbl, g.isTrackSelected(i)) {
+                                                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build(); activeSubStatus = lbl; panel = MobElPanel.NONE
+                                                }
                                             }
                                         }
                                     }
