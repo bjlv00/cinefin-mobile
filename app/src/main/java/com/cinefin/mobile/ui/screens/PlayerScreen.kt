@@ -42,6 +42,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
@@ -604,6 +605,22 @@ fun MobilePlayerScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    IconButton(onClick = {
+                        val url = plan?.streamUrl
+                        if (!url.isNullOrBlank()) {
+                            val sendIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.parse(url), "video/*")
+                                putExtra("title", item.name)
+                            }
+                            runCatching {
+                                ctx.startActivity(Intent.createChooser(sendIntent, if (s.isEnglish) "Cast / Open with…" else "Emitir / Abrir con…"))
+                            }.onFailure {
+                                Toast.makeText(ctx, if (s.isEnglish) "No Cast app installed" else "No hay app de emisión instalada", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }) {
+                        Icon(Icons.Rounded.Cast, "Chromecast / Emitir", tint = CinefinColors.TextPrimary)
+                    }
                     IconButton(onClick = {
                         isLandscape = !isLandscape
                         activity?.requestedOrientation = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
