@@ -183,7 +183,7 @@ fun CatalogScreen(
         items = null
         val raw = repository.getLibraryItems(
             parentId = selectedLibId,
-            includeItemTypes = if (selectedLibId == null) "Movie,Series" else null,
+            includeItemTypes = "Movie,Series",
             sortBy = sortBy,
             sortOrder = sortOrder,
             isFavorite = if (onlyFavorites) true else null,
