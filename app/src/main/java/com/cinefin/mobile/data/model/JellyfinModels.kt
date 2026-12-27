@@ -534,14 +534,9 @@ fun defaultTvDeviceProfile(
         "surround" -> "6"
         else -> "2"
     }
-    // Mobile devices (especially Pixel / GrapheneOS) do not ship AC3/EAC3/DTS/TrueHD decoders.
-    // Declaring only universally supported audio codecs makes Jellyfin remux/transcode ONLY the
-    // audio track to AAC while keeping video Direct Stream.
-    val directAudioCodecs = if (audioPassthrough) {
-        "aac,ac3,eac3,mp3,flac,opus,vorbis,dts,truehd,pcm_s16le,pcm_s24le"
-    } else {
-        "aac,mp3,flac,opus,vorbis,pcm_s16le"
-    }
+    // FFmpeg decoder (org.jellyfin.media3:media3-ffmpeg-decoder) is bundled in Cinefin Mobile,
+    // so AC3/EAC3/DTS/TrueHD/AAC/MP3/FLAC/Opus/Vorbis all decode in Direct Play with zero server load.
+    val directAudioCodecs = "aac,ac3,eac3,mp3,flac,opus,vorbis,dts,truehd,pcm_s16le,pcm_s24le"
 
     return DeviceProfile(
         name = "Cinefin Mobile",
