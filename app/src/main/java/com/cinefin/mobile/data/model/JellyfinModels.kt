@@ -531,20 +531,20 @@ fun defaultTvDeviceProfile(
     audioPassthrough: Boolean = false
 ): DeviceProfile {
     val maxChannels = when (audioChannels) {
-        "stereo" -> "2"
-        "surround" -> "8"
-        else -> "6"
+        "surround" -> "6"
+        else -> "2"
     }
+    // Mobile devices (especially Pixel / GrapheneOS) do not ship AC3/EAC3/DTS/TrueHD decoders.
+    // Declaring only universally supported audio codecs makes Jellyfin remux/transcode ONLY the
+    // audio track to AAC while keeping video Direct Stream.
     val directAudioCodecs = if (audioPassthrough) {
         "aac,ac3,eac3,mp3,flac,opus,vorbis,dts,truehd,pcm_s16le,pcm_s24le"
-    } else if (audioChannels == "stereo") {
-        "aac,mp3,flac,opus,vorbis,pcm_s16le"
     } else {
-        "aac,ac3,eac3,mp3,flac,opus,vorbis,pcm_s16le,pcm_s24le"
+        "aac,mp3,flac,opus,vorbis,pcm_s16le"
     }
 
     return DeviceProfile(
-        name = "Cinefin Android TV",
+        name = "Cinefin Mobile",
         maxStreamingBitrate = maxBitrate,
         directPlayProfiles = listOf(
             DirectPlayProfile(
@@ -559,7 +559,7 @@ fun defaultTvDeviceProfile(
                 container = "ts",
                 type = "Video",
                 videoCodec = "h264",
-                audioCodec = if (audioChannels == "stereo") "aac,mp3" else "aac,ac3,mp3",
+                audioCodec = "aac,mp3",
                 protocol = "hls",
                 maxAudioChannels = maxChannels
             )
