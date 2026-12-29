@@ -97,6 +97,8 @@ private enum class MobileElTab { DISCOVER, SEARCH, FAVORITES, QUEUE }
 fun ElementumScreen(
     config: ElementumConfig,
     favorites: List<ElementumMediaItem>,
+    initialItem: ElementumMediaItem? = null,
+    onConsumeInitialItem: () -> Unit = {},
     onToggleFavorite: (ElementumMediaItem) -> Unit,
     onPlayStream: (title: String, uri: String, type: String, tmdbId: Int, season: Int?, episode: Int?, streamName: String?) -> Unit
 ) {
@@ -106,6 +108,13 @@ fun ElementumScreen(
 
     var tab by remember { mutableStateOf(MobileElTab.DISCOVER) }
     var selected by remember { mutableStateOf<ElementumMediaItem?>(null) }
+
+    LaunchedEffect(initialItem) {
+        if (initialItem != null) {
+            selected = initialItem
+            onConsumeInitialItem()
+        }
+    }
 
     var filter by remember { mutableStateOf("movies_popular") }
     var discoverItems by remember { mutableStateOf<List<ElementumMediaItem>>(emptyList()) }

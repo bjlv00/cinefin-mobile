@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Subtitles
@@ -122,6 +123,7 @@ fun DetailScreen(
     var selectedSourceId by remember(itemId) { mutableStateOf<String?>(null) }
     var filmAffinityRating by remember(itemId) { mutableStateOf<String?>(null) }
     var showTrailer by remember(itemId) { mutableStateOf(false) }
+    var showSyncPlay by remember(itemId) { mutableStateOf(false) }
     var error by remember(itemId) { mutableStateOf<String?>(null) }
 
     fun seasonKeyForEp(ep: BaseItemDto, sList: List<BaseItemDto>): String {
@@ -466,6 +468,11 @@ fun DetailScreen(
                             icon = Icons.Rounded.VideoLibrary,
                             onClick = { showTrailer = true }
                         )
+                        CinefinButton(
+                            text = if (s.isEnglish) "Watch together" else "Ver en grupo",
+                            icon = Icons.Rounded.Groups,
+                            onClick = { showSyncPlay = true }
+                        )
                         if (dto.type != "Series") {
                             CinefinButton(
                                 text = if (s.isEnglish) "Download" else "Descargar",
@@ -790,6 +797,13 @@ fun DetailScreen(
                 director = dto.directors.firstOrNull()?.name,
                 remoteTrailerUrls = dto.remoteTrailers.mapNotNull { it.url }.filter { it.isNotBlank() },
                 onDismiss = { showTrailer = false }
+            )
+        }
+
+        if (showSyncPlay) {
+            SyncPlayDialog(
+                repository = repository,
+                onDismiss = { showSyncPlay = false }
             )
         }
     }

@@ -23,6 +23,9 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -52,6 +55,7 @@ import com.cinefin.mobile.data.api.AppReleaseInfo
 import com.cinefin.mobile.data.api.ElementumClient
 import com.cinefin.mobile.data.api.ElementumConfig
 import com.cinefin.mobile.data.api.GitHubUpdater
+import com.cinefin.mobile.data.api.JellyfinRepository
 import com.cinefin.mobile.data.local.SavedProfile
 import com.cinefin.mobile.data.local.SessionPreferences
 import com.cinefin.mobile.data.local.SessionState
@@ -67,6 +71,7 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     session: SessionState,
     preferences: SessionPreferences,
+    repository: JellyfinRepository? = null,
     onSwitchProfile: (SavedProfile) -> Unit,
     onAddUser: () -> Unit,
     onLogout: () -> Unit,
@@ -77,8 +82,11 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     var cacheMsg by remember { mutableStateOf<String?>(null) }
     var showLicense by remember { mutableStateOf(false) }
+    var showSyncPlay by remember { mutableStateOf(false) }
 
-    // Elementum optional config state
+    // Elementum optional config state (collapsed when configured)
+    val elIsConfigured = session.elementumEnabled && session.elementumUrl.isNotBlank()
+    var elExpanded by remember(elIsConfigured) { mutableStateOf(!elIsConfigured) }
     var elEnabled by remember(session.elementumEnabled) { mutableStateOf(session.elementumEnabled) }
     var elUrl by remember(session.elementumUrl) { mutableStateOf(session.elementumUrl) }
     var elUser by remember(session.elementumUsername) { mutableStateOf(session.elementumUsername) }
@@ -103,13 +111,18 @@ fun SettingsScreen(
             Text(s.settingsTitle, style = MaterialTheme.typography.headlineLarge, fontSize = 26.sp)
         }
 
-        // Language
+        // Language & Default Search
         item {
             SettingsCard(s.languageSection) {
                 Text(s.languageLabel, style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MobileChip("Español", session.appLanguage != "en") { preferences.updatePlayerSettings(appLanguage = "es") }
                     MobileChip("English", session.appLanguage == "en") { preferences.updatePlayerSettings(appLanguage = "en") }
+                }
+                Text(if (s.isEnglish) "Default search source" else "Buscador por defecto", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MobileChip("Jellyfin", session.defaultSearchSource != "elementum") { preferences.updatePlayerSettings(defaultSearchSource = "jellyfin") }
+                    MobileChip("Elementum", session.defaultSearchSource == "elementum") { preferences.updatePlayerSettings(defaultSearchSource = "elementum") }
                 }
             }
         }
@@ -239,6 +252,13 @@ fun SettingsScreen(
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CinefinButton(text = s.activateScreensaverNow, icon = Icons.Rounded.AutoAwesome, onClick = onStartScreensaver)
+                    if (repository != null) {
+                        CinefinButton(
+                            text = if (s.isEnglish) "Watch together (SyncPlay)" else "Ver en grupo (SyncPlay)",
+                            icon = Icons.Rounded.Groups,
+                            onClick = { showSyncPlay = true }
+                        )
+                    }
                     CinefinButton(text = s.clearImageCache, icon = Icons.Rounded.DeleteSweep, onClick = {
                         ctx.imageLoader.memoryCache?.clear()
                         ctx.imageLoader.diskCache?.clear()
@@ -246,97 +266,6 @@ fun SettingsScreen(
                     })
                 }
                 cacheMsg?.let { Text(it, fontSize = 12.sp, color = CinefinColors.Accent) }
-            }
-        }
-
-        // Optional standalone Elementum server
-        item {
-            SettingsCard(if (s.isEnglish) "Elementum (optional)" else "Elementum (opcional)") {
-                Text(
-                    if (s.isEnglish) "Connect to your own Elementum server (separate from Jellyfin). Disabled by default; no indexers or scrapers are bundled."
-                    else "Conéctate a tu propio servidor Elementum (separado de Jellyfin). Desactivado por defecto; no incluye indexadores ni scrapers.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = CinefinColors.TextMuted
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MobileChip(if (s.isEnglish) "Disabled" else "Desactivado", !elEnabled) {
-                        elEnabled = false
-                        preferences.updateElementumSettings(enabled = false, url = elUrl, username = elUser, password = elPass)
-                        elStatus = if (s.isEnglish) "Elementum disabled" else "Elementum desactivado"
-                    }
-                    MobileChip(if (s.isEnglish) "Enabled" else "Activado", elEnabled) {
-                        elEnabled = true
-                        preferences.updateElementumSettings(enabled = true, url = elUrl, username = elUser, password = elPass)
-                    }
-                }
-                if (elEnabled) {
-                    val tfColors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = CinefinColors.AccentFocus,
-                        unfocusedBorderColor = CinefinColors.Border,
-                        focusedTextColor = CinefinColors.TextPrimary,
-                        unfocusedTextColor = CinefinColors.TextPrimary,
-                        focusedContainerColor = CinefinColors.SurfaceElevated,
-                        unfocusedContainerColor = CinefinColors.SurfaceElevated,
-                        cursorColor = CinefinColors.AccentFocus
-                    )
-                    OutlinedTextField(
-                        value = elUrl,
-                        onValueChange = { elUrl = it },
-                        label = { Text(if (s.isEnglish) "Server URL (e.g. http://192.168.1.50:65220)" else "URL del servidor (ej. http://192.168.1.50:65220)") },
-                        singleLine = true,
-                        colors = tfColors,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = elUser,
-                        onValueChange = { elUser = it },
-                        label = { Text(if (s.isEnglish) "Username (optional)" else "Usuario (opcional)") },
-                        singleLine = true,
-                        colors = tfColors,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = elPass,
-                        onValueChange = { elPass = it },
-                        label = { Text(if (s.isEnglish) "Password (optional)" else "Contraseña (opcional)") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        colors = tfColors,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CinefinButton(
-                            text = if (s.isEnglish) "Save" else "Guardar",
-                            primary = true,
-                            onClick = {
-                                preferences.updateElementumSettings(enabled = elEnabled, url = elUrl, username = elUser, password = elPass)
-                                elStatus = if (s.isEnglish) "Saved" else "Guardado"
-                            }
-                        )
-                        CinefinButton(
-                            text = if (elTesting) (if (s.isEnglish) "Testing…" else "Probando…") else (if (s.isEnglish) "Test connection" else "Probar conexión"),
-                            enabled = !elTesting && elUrl.isNotBlank(),
-                            onClick = {
-                                preferences.updateElementumSettings(enabled = elEnabled, url = elUrl, username = elUser, password = elPass)
-                                elTesting = true
-                                elStatus = null
-                                scope.launch {
-                                    ElementumClient.testConnection(
-                                        ElementumConfig(elUrl, elUser, elPass)
-                                    ).onSuccess { ver ->
-                                        elStatus = if (s.isEnglish) "Connected · Elementum $ver" else "Conectado · Elementum $ver"
-                                    }.onFailure { err ->
-                                        elStatus = err.message ?: (if (s.isEnglish) "Connection error" else "Error de conexión")
-                                    }
-                                    elTesting = false
-                                }
-                            }
-                        )
-                    }
-                }
-                elStatus?.let {
-                    Text(it, fontSize = 12.sp, color = CinefinColors.Accent)
-                }
             }
         }
 
@@ -431,6 +360,137 @@ fun SettingsScreen(
                 CinefinButton(text = s.viewLicenseButton, onClick = { showLicense = true })
             }
         }
+
+        // Optional standalone Elementum server (bottom & collapsible when configured)
+        item {
+            SettingsCard(if (s.isEnglish) "Elementum (optional)" else "Elementum (opcional)") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (elIsConfigured && !elExpanded) {
+                                if (s.isEnglish) "✓ Configured: ${session.elementumUrl}" else "✓ Configurado: ${session.elementumUrl}"
+                            } else {
+                                if (s.isEnglish) "External Elementum server" else "Servidor externo Elementum"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (elIsConfigured) CinefinColors.AccentFocus else CinefinColors.TextPrimary
+                        )
+                        if (!elExpanded) {
+                            Text(
+                                if (s.isEnglish) "Collapsed to keep settings clean." else "Plegado para no estorbar.",
+                                fontSize = 11.sp,
+                                color = CinefinColors.TextMuted
+                            )
+                        }
+                    }
+                    CinefinButton(
+                        text = if (elExpanded) (if (s.isEnglish) "Hide" else "Ocultar") else (if (s.isEnglish) "Configure" else "Configurar"),
+                        icon = if (elExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        onClick = { elExpanded = !elExpanded }
+                    )
+                }
+
+                if (elExpanded) {
+                    Text(
+                        if (s.isEnglish) "Connect to your own Elementum server (separate from Jellyfin). Disabled by default; no indexers or scrapers are bundled."
+                        else "Conéctate a tu propio servidor Elementum (separado de Jellyfin). Desactivado por defecto; no incluye indexadores ni scrapers.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CinefinColors.TextMuted
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MobileChip(if (s.isEnglish) "Disabled" else "Desactivado", !elEnabled) {
+                            elEnabled = false
+                            preferences.updateElementumSettings(enabled = false, url = elUrl, username = elUser, password = elPass)
+                            elStatus = if (s.isEnglish) "Elementum disabled" else "Elementum desactivado"
+                        }
+                        MobileChip(if (s.isEnglish) "Enabled" else "Activado", elEnabled) {
+                            elEnabled = true
+                            preferences.updateElementumSettings(enabled = true, url = elUrl, username = elUser, password = elPass)
+                        }
+                    }
+                    if (elEnabled) {
+                        val tfColors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CinefinColors.AccentFocus,
+                            unfocusedBorderColor = CinefinColors.Border,
+                            focusedTextColor = CinefinColors.TextPrimary,
+                            unfocusedTextColor = CinefinColors.TextPrimary,
+                            focusedContainerColor = CinefinColors.SurfaceElevated,
+                            unfocusedContainerColor = CinefinColors.SurfaceElevated,
+                            cursorColor = CinefinColors.AccentFocus
+                        )
+                        OutlinedTextField(
+                            value = elUrl,
+                            onValueChange = { elUrl = it },
+                            label = { Text(if (s.isEnglish) "Server URL (e.g. http://192.168.1.50:65220)" else "URL del servidor (ej. http://192.168.1.50:65220)") },
+                            singleLine = true,
+                            colors = tfColors,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = elUser,
+                            onValueChange = { elUser = it },
+                            label = { Text(if (s.isEnglish) "Username (optional)" else "Usuario (opcional)") },
+                            singleLine = true,
+                            colors = tfColors,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = elPass,
+                            onValueChange = { elPass = it },
+                            label = { Text(if (s.isEnglish) "Password (optional)" else "Contraseña (opcional)") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            colors = tfColors,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CinefinButton(
+                                text = if (s.isEnglish) "Save" else "Guardar",
+                                primary = true,
+                                onClick = {
+                                    preferences.updateElementumSettings(enabled = elEnabled && elUrl.isNotBlank(), url = elUrl, username = elUser, password = elPass)
+                                    if (elUrl.isNotBlank()) elExpanded = false
+                                    elStatus = if (s.isEnglish) "Saved" else "Guardado"
+                                }
+                            )
+                            CinefinButton(
+                                text = if (elTesting) (if (s.isEnglish) "Testing…" else "Probando…") else (if (s.isEnglish) "Test connection" else "Probar conexión"),
+                                enabled = !elTesting && elUrl.isNotBlank(),
+                                onClick = {
+                                    preferences.updateElementumSettings(enabled = elEnabled, url = elUrl, username = elUser, password = elPass)
+                                    elTesting = true
+                                    elStatus = null
+                                    scope.launch {
+                                        ElementumClient.testConnection(
+                                            ElementumConfig(elUrl, elUser, elPass)
+                                        ).onSuccess { ver ->
+                                            elStatus = if (s.isEnglish) "Connected · Elementum $ver" else "Conectado · Elementum $ver"
+                                        }.onFailure { err ->
+                                            elStatus = err.message ?: (if (s.isEnglish) "Connection error" else "Error de conexión")
+                                        }
+                                        elTesting = false
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+                elStatus?.let {
+                    Text(it, fontSize = 12.sp, color = CinefinColors.Accent)
+                }
+            }
+        }
+    }
+
+    if (showSyncPlay && repository != null) {
+        SyncPlayDialog(
+            repository = repository,
+            onDismiss = { showSyncPlay = false }
+        )
     }
 
     if (showLicense) {

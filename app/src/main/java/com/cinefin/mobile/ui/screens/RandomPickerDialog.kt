@@ -169,16 +169,31 @@ fun RandomPickerDialog(
                 }
 
                 CinefinButton(
-                    text = if (picked == null) (if (s.isEnglish) "Pick a movie" else "Elegir película") else (if (s.isEnglish) "Try another" else "Probar otra"),
+                    text = when {
+                        loading -> if (s.isEnglish) "Searching movies…" else "Buscando película…"
+                        picked == null -> if (s.isEnglish) "Pick a movie" else "Elegir película"
+                        else -> if (s.isEnglish) "Try another" else "Probar otra"
+                    },
                     icon = Icons.Rounded.Casino,
                     primary = true,
+                    enabled = !loading,
                     onClick = ::pick,
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 if (loading) {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                        CinefinFilmReelLoader(size = 38.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CinefinFilmReelLoader(size = 32.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            if (s.isEnglish) "Searching your library…" else "Buscando en tu biblioteca…",
+                            color = CinefinColors.AccentFocus,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                     }
                 }
 

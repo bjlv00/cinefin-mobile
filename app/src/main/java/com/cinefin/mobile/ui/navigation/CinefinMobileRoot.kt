@@ -105,6 +105,7 @@ fun CinefinMobileRoot(
     var showLogin by remember { mutableStateOf(!session.isAuthenticated) }
     var showRandomPicker by remember { mutableStateOf(false) }
     var showScreensaver by remember { mutableStateOf(false) }
+    var pendingElementumItem by remember { mutableStateOf<com.cinefin.mobile.data.api.ElementumMediaItem?>(null) }
     val backStack = remember { mutableStateListOf<MobileRoute>(MobileRoute.Home) }
     val current = backStack.lastOrNull() ?: MobileRoute.Home
 
@@ -241,7 +242,11 @@ fun CinefinMobileRoot(
                             showRatings = session.showRatingsOnCards,
                             onOpenItem = { navigate(MobileRoute.Detail(it.id)) },
                             onOpenCollection = { id, name -> navigate(MobileRoute.CollectionDetail(id, name)) },
-                            onOpenPerson = { id, name -> navigate(MobileRoute.Person(id, name)) }
+                            onOpenPerson = { id, name -> navigate(MobileRoute.Person(id, name)) },
+                            onOpenElementumItem = { elItem ->
+                                pendingElementumItem = elItem
+                                navigate(MobileRoute.Elementum, clearToRoot = true)
+                            }
                         )
                         is MobileRoute.History -> HistoryScreen(
                             repository = repository,
@@ -257,6 +262,7 @@ fun CinefinMobileRoot(
                         is MobileRoute.Settings -> SettingsScreen(
                             session = session,
                             preferences = preferences,
+                            repository = repository,
                             onSwitchProfile = {
                                 repository.switchProfile(it)
                                 navigate(MobileRoute.Home, clearToRoot = true)
@@ -288,7 +294,8 @@ fun CinefinMobileRoot(
                             repository = repository,
                             showRatings = session.showRatingsOnCards,
                             onBack = ::popBack,
-                            onOpenItem = { navigate(MobileRoute.Detail(it.id)) }
+                            onOpenItem = { navigate(MobileRoute.Detail(it.id)) },
+                            onOpenPerson = { id, name -> navigate(MobileRoute.Person(id, name)) }
                         )
                         is MobileRoute.Elementum -> ElementumScreen(
                             config = ElementumConfig(
@@ -297,6 +304,8 @@ fun CinefinMobileRoot(
                                 password = session.elementumPassword
                             ),
                             favorites = remember(session.elementumFavoritesJson) { preferences.getElementumFavorites() },
+                            initialItem = pendingElementumItem,
+                            onConsumeInitialItem = { pendingElementumItem = null },
                             onToggleFavorite = { preferences.toggleElementumFavorite(it) },
                             onPlayStream = { title, uri, type, tmdbId, season, episode, streamName ->
                                 navigate(

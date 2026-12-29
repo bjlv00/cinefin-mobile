@@ -45,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,11 +53,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
+import coil.compose.AsyncImage
+import com.cinefin.mobile.data.api.ElementumClient
+import com.cinefin.mobile.data.api.ElementumConfig
+import com.cinefin.mobile.data.api.ElementumMediaItem
 import com.cinefin.mobile.data.api.JellyfinRepository
 import com.cinefin.mobile.data.api.SearchResults
 import com.cinefin.mobile.data.api.YearSummaryData
@@ -71,7 +79,13 @@ import com.cinefin.mobile.ui.components.PosterCard
 import com.cinefin.mobile.ui.components.SectionHeader
 import com.cinefin.mobile.ui.i18n.LocalStrings
 import com.cinefin.mobile.ui.theme.CinefinColors
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import java.time.LocalDate
+import java.time.Period
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 fun CollectionsScreen(
@@ -349,19 +363,44 @@ fun SearchScreen(
     showRatings: Boolean,
     onOpenItem: (BaseItemDto) -> Unit,
     onOpenCollection: (String, String) -> Unit,
-    onOpenPerson: (String, String) -> Unit
+    onOpenPerson: (String, String) -> Unit,
+    onOpenElementumItem: (ElementumMediaItem) -> Unit = {}
 ) {
     val s = LocalStrings.current
+    val session by repository.sessionFlow.collectAsState()
+    val hasElementum = session.elementumEnabled && session.elementumUrl.isNotBlank()
+    var searchSource by remember(hasElementum, session.defaultSearchSource) {
+        mutableStateOf(if (hasElementum && session.defaultSearchSource == "elementum") "elementum" else "jellyfin")
+    }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<SearchResults?>(null) }
+    var elMovies by remember { mutableStateOf<List<ElementumMediaItem>>(emptyList()) }
+    var elShows by remember { mutableStateOf<List<ElementumMediaItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
 
-    LaunchedEffect(query) {
+    LaunchedEffect(query, searchSource) {
         val q = query.trim()
-        if (q.length < 2) { results = null; loading = false; return@LaunchedEffect }
+        if (q.length < 2) {
+            results = null
+            elMovies = emptyList()
+            elShows = emptyList()
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         delay(320)
-        results = repository.searchAll(q).getOrNull()
+        if (searchSource == "elementum" && hasElementum) {
+            val cfg = ElementumConfig(session.elementumUrl, session.elementumUsername, session.elementumPassword)
+            val lang = if (s.isEnglish) "en" else "es"
+            coroutineScope {
+                val mDef = async { ElementumClient.search(cfg, q, "movie", lang).getOrDefault(emptyList()) }
+                val sDef = async { ElementumClient.search(cfg, q, "show", lang).getOrDefault(emptyList()) }
+                elMovies = mDef.await()
+                elShows = sDef.await()
+            }
+        } else {
+            results = repository.searchAll(q).getOrNull()
+        }
         loading = false
     }
 
@@ -390,9 +429,48 @@ fun SearchScreen(
                     unfocusedContainerColor = CinefinColors.Surface
                 )
             )
+            if (hasElementum) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MobileChip("Jellyfin", searchSource == "jellyfin") { searchSource = "jellyfin" }
+                    MobileChip("Elementum", searchSource == "elementum") { searchSource = "elementum" }
+                }
+            }
         }
 
         if (loading) { LoadingView(s.homeLoading); return }
+        if (searchSource == "elementum" && hasElementum) {
+            if (elMovies.isEmpty() && elShows.isEmpty()) return
+            LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
+                if (elMovies.isNotEmpty()) {
+                    item {
+                        SectionHeader(
+                            title = if (s.isEnglish) "Movies (Elementum)" else "Películas (Elementum)",
+                            eyebrow = "${elMovies.size}"
+                        )
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(elMovies, key = { "elm_${it.tmdbId}" }) { item ->
+                                MobileSearchElementumCard(item) { onOpenElementumItem(item) }
+                            }
+                        }
+                    }
+                }
+                if (elShows.isNotEmpty()) {
+                    item {
+                        Spacer(Modifier.height(16.dp))
+                        SectionHeader(
+                            title = if (s.isEnglish) "Series (Elementum)" else "Series (Elementum)",
+                            eyebrow = "${elShows.size}"
+                        )
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(elShows, key = { "els_${it.tmdbId}" }) { item ->
+                                MobileSearchElementumCard(item) { onOpenElementumItem(item) }
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
         val r = results ?: return
 
         LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
@@ -466,21 +544,70 @@ fun SearchScreen(
 }
 
 @Composable
+private fun MobileSearchElementumCard(
+    item: ElementumMediaItem,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier.width(118.dp).clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(CinefinColors.SurfaceElevated)
+        ) {
+            if (!item.posterUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = item.posterUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+        Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            listOfNotNull(item.year?.toString(), item.rating?.takeIf { it > 0f }?.let { "★ %.1f".format(it) }).joinToString(" · "),
+            fontSize = 11.sp,
+            color = CinefinColors.TextMuted,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 fun PersonScreen(
     personId: String,
     personName: String,
     repository: JellyfinRepository,
     showRatings: Boolean,
     onBack: () -> Unit,
-    onOpenItem: (BaseItemDto) -> Unit
+    onOpenItem: (BaseItemDto) -> Unit,
+    onOpenPerson: (String, String) -> Unit = { _, _ -> }
 ) {
     val s = LocalStrings.current
     var all by remember(personId) { mutableStateOf<List<BaseItemDto>?>(null) }
+    var personDetail by remember(personId) { mutableStateOf<BaseItemDto?>(null) }
+    var relatedDirectors by remember(personId) { mutableStateOf<List<Triple<String, String, Pair<String?, String>>>>(emptyList()) }
+    var bioExpanded by remember(personId) { mutableStateOf(false) }
     var filter by remember { mutableStateOf("ALL") }
     var timelineMode by remember { mutableStateOf(false) }
 
     LaunchedEffect(personId) {
-        all = repository.getItemsByPerson(personId).getOrDefault(emptyList())
+        coroutineScope {
+            val itemsDef = async { repository.getItemsByPerson(personId).getOrDefault(emptyList()) }
+            val detailDef = async { repository.getPersonDetail(personId).getOrNull() }
+            val list = itemsDef.await()
+            all = list
+            personDetail = detailDef.await()
+            val directed = list.filter { it.people.any { p -> p.id == personId && p.type.equals("Director", true) } }
+            if (directed.isNotEmpty()) {
+                relatedDirectors = repository.getRelatedDirectors(personId, directed)
+            }
+        }
     }
 
     val list = all
@@ -505,12 +632,100 @@ fun PersonScreen(
                 Icon(if (timelineMode) Icons.Rounded.GridView else Icons.Rounded.Timeline, "Cronología", tint = if (timelineMode) CinefinColors.AccentFocus else CinefinColors.TextPrimary)
             }
         }
+        // Person bio header (photo, birth/death, age, country, biography)
+        personDetail?.let { p ->
+            val birth = p.premiereDate?.take(10)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            val death = p.endDate?.take(10)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            val fmt = remember(s.isEnglish) {
+                DateTimeFormatter.ofPattern("d MMM yyyy", if (s.isEnglish) Locale.ENGLISH else Locale("es", "ES"))
+            }
+            val metaParts = buildList {
+                if (birth != null) {
+                    val age = Period.between(birth, death ?: LocalDate.now()).years.takeIf { it in 0..130 }
+                    val bStr = birth.format(fmt)
+                    if (death != null) {
+                        val suffix = age?.let { " ($it ${if (s.isEnglish) "yrs" else "años"})" } ?: ""
+                        add("$bStr – ${death.format(fmt)}$suffix")
+                    } else {
+                        val suffix = age?.let { " ($it ${if (s.isEnglish) "yrs" else "años"})" } ?: ""
+                        add("${if (s.isEnglish) "Born" else "Nació el"} $bStr$suffix")
+                    }
+                }
+                p.productionLocations.firstOrNull()?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+            val bio = p.overview?.trim()?.takeIf { it.isNotBlank() }
+            val photoUrl = repository.personImageUrl(personId, p.imageTags["Primary"])
+            if (metaParts.isNotEmpty() || bio != null || !photoUrl.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = CinefinColors.Surface,
+                    border = BorderStroke(1.dp, CinefinColors.Border)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        if (!photoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = photoUrl,
+                                contentDescription = personName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.width(68.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(CinefinColors.SurfaceElevated)
+                            )
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (metaParts.isNotEmpty()) {
+                                Text(metaParts.joinToString(" · "), fontSize = 12.sp, color = CinefinColors.AccentFocus)
+                            }
+                            if (bio != null) {
+                                Text(
+                                    bio,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = CinefinColors.TextSecondary,
+                                    maxLines = if (bioExpanded) 20 else 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (bio.length > 180) {
+                                    Text(
+                                        if (bioExpanded) (if (s.isEnglish) "Show less" else "Ver menos") else (if (s.isEnglish) "Read more" else "Leer más"),
+                                        fontSize = 12.sp,
+                                        color = CinefinColors.Accent,
+                                        modifier = Modifier.clickable { bioExpanded = !bioExpanded }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (list == null) { LoadingView(s.homeLoading); return }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item { MobileChip(if (s.isEnglish) "All" else "Todo", filter == "ALL") { filter = "ALL" } }
             item { MobileChip(if (s.isEnglish) "Director" else "Director", filter == "DIR") { filter = "DIR" } }
             item { MobileChip(if (s.isEnglish) "Writer" else "Guionista", filter == "WRI") { filter = "WRI" } }
             item { MobileChip(if (s.isEnglish) "Cast" else "Intérprete", filter == "ACT") { filter = "ACT" } }
+        }
+        if (relatedDirectors.isNotEmpty() && filter != "ACT") {
+            Spacer(Modifier.height(8.dp))
+            SectionHeader(
+                title = if (s.isEnglish) "Related directors" else "Directores relacionados",
+                eyebrow = if (s.isEnglish) "SIMILAR CINEMA" else "AFINIDAD DE GÉNERO, PAÍS Y ÉPOCA"
+            )
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(relatedDirectors, key = { it.first }) { (dId, dName, meta) ->
+                    PersonAvatarCard(dId, dName, meta.second.ifBlank { "Director" }, meta.first, repository) {
+                        onOpenPerson(dId, dName)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
         }
         if (timelineMode) {
             val byYear = remember(filtered) { filtered.groupBy { it.productionYear ?: 0 }.entries.sortedByDescending { it.key } }

@@ -50,6 +50,7 @@ data class SessionState(
     val screensaverMinutes: Int = 5,
     val showRatingsOnCards: Boolean = true,
     val appLanguage: String = "es", // es, en
+    val defaultSearchSource: String = "jellyfin", // jellyfin, elementum
     // Optional standalone Elementum server (generic BYO-server integration, off by default)
     val elementumEnabled: Boolean = false,
     val elementumUrl: String = "",
@@ -171,6 +172,7 @@ class SessionPreferences(context: Context) {
             screensaverMinutes = prefs.getInt(KEY_SCREENSAVER_MINUTES, 5),
             showRatingsOnCards = prefs.getBoolean(KEY_SHOW_RATINGS_CARDS, true),
             appLanguage = prefs.getString(KEY_APP_LANGUAGE, "es") ?: "es",
+            defaultSearchSource = prefs.getString(KEY_DEFAULT_SEARCH_SOURCE, "jellyfin") ?: "jellyfin",
             elementumEnabled = prefs.getBoolean(KEY_ELEMENTUM_ENABLED, false),
             elementumUrl = prefs.getString(KEY_ELEMENTUM_URL, "") ?: "",
             elementumUsername = prefs.getString(KEY_ELEMENTUM_USER, "") ?: "",
@@ -250,7 +252,8 @@ class SessionPreferences(context: Context) {
         subtitlePosition: String = current.subtitlePosition,
         screensaverMinutes: Int = current.screensaverMinutes,
         showRatingsOnCards: Boolean = current.showRatingsOnCards,
-        appLanguage: String = current.appLanguage
+        appLanguage: String = current.appLanguage,
+        defaultSearchSource: String = current.defaultSearchSource
     ) {
         prefs.edit()
             .putBoolean(KEY_PREFER_DIRECT_PLAY, preferDirectPlay)
@@ -273,6 +276,7 @@ class SessionPreferences(context: Context) {
             .putInt(KEY_SCREENSAVER_MINUTES, screensaverMinutes)
             .putBoolean(KEY_SHOW_RATINGS_CARDS, showRatingsOnCards)
             .putString(KEY_APP_LANGUAGE, appLanguage)
+            .putString(KEY_DEFAULT_SEARCH_SOURCE, defaultSearchSource)
             .apply()
         _state.value = readState()
     }
@@ -586,6 +590,7 @@ class SessionPreferences(context: Context) {
         private const val KEY_SCREENSAVER_MINUTES = "screensaver_minutes"
         private const val KEY_SHOW_RATINGS_CARDS = "show_ratings_cards"
         private const val KEY_APP_LANGUAGE = "app_language"
+        private const val KEY_DEFAULT_SEARCH_SOURCE = "default_search_source"
         private const val KEY_ELEMENTUM_ENABLED = "elementum_enabled"
         private const val KEY_ELEMENTUM_URL = "elementum_url"
         private const val KEY_ELEMENTUM_USER = "elementum_user"
