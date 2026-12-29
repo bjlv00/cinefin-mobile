@@ -21,7 +21,12 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -145,7 +150,17 @@ fun HomeScreen(
                 item {
                     Spacer(Modifier.height(18.dp))
                     SectionHeader(s.resumeTitle, s.resumeEyebrow)
-                    LandscapeRow(home.resumeItems, repository, onPlayItem)
+                    LandscapeRow(
+                        items = home.resumeItems,
+                        repository = repository,
+                        onClick = onPlayItem,
+                        onRemove = { item ->
+                            scope.launch {
+                                repository.removeFromResume(item.id)
+                                feed = home.copy(resumeItems = home.resumeItems.filterNot { it.id == item.id })
+                            }
+                        }
+                    )
                 }
             }
 
@@ -394,14 +409,34 @@ private fun PosterRow(
 private fun LandscapeRow(
     items: List<BaseItemDto>,
     repository: JellyfinRepository,
-    onClick: (BaseItemDto) -> Unit
+    onClick: (BaseItemDto) -> Unit,
+    onRemove: ((BaseItemDto) -> Unit)? = null
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(items, key = { it.id }) { item ->
-            LandscapeCard(item = item, repository = repository, onClick = { onClick(item) })
+            Box {
+                LandscapeCard(item = item, repository = repository, onClick = { onClick(item) })
+                if (onRemove != null) {
+                    IconButton(
+                        onClick = { onRemove(item) },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(26.dp)
+                            .background(Color.Black.copy(alpha = 0.72f), CircleShape)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Quitar de Seguir viendo",
+                            tint = CinefinColors.TextPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

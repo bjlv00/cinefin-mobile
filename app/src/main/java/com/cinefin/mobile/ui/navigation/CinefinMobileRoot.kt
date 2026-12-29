@@ -152,6 +152,10 @@ fun CinefinMobileRoot(
                     popBack()
                     navigate(MobileRoute.Detail(sid))
                 },
+                onOpenPerson = { pid, pname ->
+                    popBack()
+                    navigate(MobileRoute.Person(pid, pname))
+                },
                 onPlayNext = { next ->
                     popBack()
                     navigate(MobileRoute.Player(next))

@@ -72,6 +72,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import android.content.Context
+import android.media.AudioManager
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -143,6 +148,7 @@ fun MobilePlayerScreen(
     onAspectModeChange: (String) -> Unit = {},
     onExit: () -> Unit,
     onOpenSeries: (String) -> Unit = {},
+    onOpenPerson: (String, String) -> Unit = { _, _ -> },
     onPlayNext: (BaseItemDto) -> Unit
 ) {
     val s = LocalStrings.current
@@ -175,6 +181,9 @@ fun MobilePlayerScreen(
     var showNextCountdown by remember { mutableStateOf(false) }
     var countdownSec by remember { mutableIntStateOf(10) }
     var seekFeedback by remember { mutableStateOf<String?>(null) }
+    var gestureFeedback by remember { mutableStateOf<String?>(null) }
+    var gestureIsBrightness by remember { mutableStateOf(false) }
+    var nextCountdownDismissed by remember { mutableStateOf(false) }
     var trackVersion by remember { mutableIntStateOf(0) }
     var isLandscape by remember { mutableStateOf(true) }
 
@@ -383,6 +392,44 @@ fun MobilePlayerScreen(
                                 .build()
                         }
                     }
+                } else if (!preferSubtitles && !fromStart && !appliedInitialSub) {
+                    val savedPref = repository.prefs.getJellyfinTrackPref(item.id, item.seriesId)
+                    if (savedPref != null) {
+                        val aGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                        val tGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                        if (aGroups.isNotEmpty() || tGroups.isNotEmpty()) {
+                            appliedInitialSub = true
+                            val builder = player.trackSelectionParameters.buildUpon()
+                            val aCand = aGroups.flatMap { g -> (0 until g.length).map { i -> g to i } }
+                            val savedAudio = aCand.firstOrNull { (g, i) ->
+                                val f = g.getTrackFormat(i)
+                                val lbl = listOfNotNull(f.language?.uppercase(), f.label).joinToString(" · ").ifBlank { "Track ${i + 1}" }
+                                savedPref.audioLabel != null && lbl == savedPref.audioLabel
+                            } ?: aCand.firstOrNull { (g, i) ->
+                                savedPref.audioLang != null && g.getTrackFormat(i).language?.lowercase()?.startsWith(savedPref.audioLang.lowercase().take(2)) == true
+                            }
+                            if (savedAudio != null) {
+                                builder.setOverrideForType(TrackSelectionOverride(savedAudio.first.mediaTrackGroup, savedAudio.second))
+                            }
+                            if (savedPref.subDisabled) {
+                                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                            } else {
+                                val tCand = tGroups.flatMap { g -> (0 until g.length).map { i -> g to i } }
+                                val savedSub = tCand.firstOrNull { (g, i) ->
+                                    val f = g.getTrackFormat(i)
+                                    val lbl = listOfNotNull(f.language?.uppercase(), f.label).joinToString(" · ").ifBlank { "Sub ${i + 1}" }
+                                    savedPref.subLabel != null && lbl == savedPref.subLabel
+                                } ?: tCand.firstOrNull { (g, i) ->
+                                    savedPref.subLang != null && g.getTrackFormat(i).language?.lowercase()?.startsWith(savedPref.subLang.lowercase().take(2)) == true
+                                }
+                                if (savedSub != null) {
+                                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                    builder.setOverrideForType(TrackSelectionOverride(savedSub.first.mediaTrackGroup, savedSub.second))
+                                }
+                            }
+                            player.trackSelectionParameters = builder.build()
+                        }
+                    }
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
@@ -436,11 +483,26 @@ fun MobilePlayerScreen(
         }
     }
 
-    // Clear double-tap seek indicator
+    // Clear double-tap seek & gesture indicators
     LaunchedEffect(seekFeedback) {
         if (seekFeedback != null) {
             delay(750)
             seekFeedback = null
+        }
+    }
+    LaunchedEffect(gestureFeedback) {
+        if (gestureFeedback != null) {
+            delay(900)
+            gestureFeedback = null
+        }
+    }
+
+    // #7 Customizable credits countdown trigger
+    val creditsLeadMs = session.creditsCountdownSeconds.coerceAtLeast(0) * 1000L
+    LaunchedEffect(posMs, durMs, nextEpisode, nextCountdownDismissed, creditsLeadMs) {
+        if (creditsLeadMs > 0L && nextEpisode != null && !nextCountdownDismissed && !showNextCountdown && durMs > 60_000L && durMs - posMs in 1_000L..creditsLeadMs) {
+            countdownSec = 10
+            showNextCountdown = true
         }
     }
 
@@ -513,6 +575,41 @@ fun MobilePlayerScreen(
                         } else {
                             player.seekTo((player.currentPosition + 30_000L).coerceAtMost(durMs.coerceAtLeast(0L)))
                             seekFeedback = "+30s"
+                        }
+                    }
+                )
+            }
+            .pointerInput(Unit) {
+                val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                var startX = 0f
+                var accum = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { start -> startX = start.x; accum = 0f },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        accum -= dragAmount
+                        if (kotlin.math.abs(accum) < 18f) return@detectVerticalDragGestures
+                        val deltaFrac = accum / size.height.toFloat().coerceAtLeast(1f) * 1.4f
+                        accum = 0f
+                        if (startX < size.width / 2f) {
+                            // Brightness
+                            val win = activity?.window ?: return@detectVerticalDragGestures
+                            val lp = win.attributes
+                            val cur = if (lp.screenBrightness < 0f) 0.5f else lp.screenBrightness
+                            val next = (cur + deltaFrac).coerceIn(0.05f, 1f)
+                            lp.screenBrightness = next
+                            win.attributes = lp
+                            gestureIsBrightness = true
+                            gestureFeedback = "${(next * 100).toInt()}%"
+                        } else {
+                            // Volume
+                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                            val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                            val step = if (deltaFrac > 0f) 1 else -1
+                            val nextVol = (curVol + step).coerceIn(0, maxVol)
+                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
+                            gestureIsBrightness = false
+                            gestureFeedback = "${((nextVol.toFloat() / maxVol) * 100).toInt()}%"
                         }
                     }
                 )
@@ -594,6 +691,21 @@ fun MobilePlayerScreen(
             )
         }
 
+        // #6 Brightness / Volume gesture OSD
+        gestureFeedback?.let { msg ->
+            Surface(
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xDD0D0E12),
+                border = BorderStroke(1.dp, CinefinColors.Accent)
+            ) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(if (gestureIsBrightness) Icons.Rounded.Brightness6 else Icons.Rounded.VolumeUp, null, tint = CinefinColors.AccentFocus, modifier = Modifier.size(16.dp))
+                    Text(msg, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = CinefinColors.AccentFocus)
+                }
+            }
+        }
+
         // Pause info card
         AnimatedVisibility(
             visible = !isPlaying && hudVisible && !loading && openPanel == null && !showDiag,
@@ -621,6 +733,17 @@ fun MobilePlayerScreen(
                         fontSize = 11.sp,
                         color = CinefinColors.AccentFocus
                     )
+                    // #12 Clickable director & cast chips on pause
+                    val pausePeople = remember(item.id) {
+                        (item.directors.take(1) + item.people.filter { it.type == "Actor" }.take(4))
+                    }
+                    if (pausePeople.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            pausePeople.forEach { p ->
+                                MobileChip(p.name, false) { onOpenPerson(p.id, p.name) }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -827,6 +950,7 @@ fun MobilePlayerScreen(
                                             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                                                 .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
                                                 .build()
+                                            repository.prefs.saveJellyfinTrackPref(item.id, item.seriesId, audioLang = f.language, audioLabel = lbl)
                                             openPanel = null
                                         }
                                     }
@@ -865,6 +989,7 @@ fun MobilePlayerScreen(
                                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                     .build()
+                                repository.prefs.saveJellyfinTrackPref(item.id, item.seriesId, subDisabled = true)
                                 openPanel = null
                             }
                             val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
@@ -878,6 +1003,7 @@ fun MobilePlayerScreen(
                                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                                                 .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
                                                 .build()
+                                            repository.prefs.saveJellyfinTrackPref(item.id, item.seriesId, subLang = f.language, subLabel = lbl, subDisabled = false)
                                             openPanel = null
                                         }
                                     }
@@ -926,7 +1052,7 @@ fun MobilePlayerScreen(
                     Text(next.name, style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CinefinButton(s.play, { onPlayNext(next) }, primary = true)
-                        CinefinButton(s.close, { showNextCountdown = false })
+                        CinefinButton(s.close, { nextCountdownDismissed = true; showNextCountdown = false })
                     }
                 }
             }

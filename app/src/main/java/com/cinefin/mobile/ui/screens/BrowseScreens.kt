@@ -33,7 +33,9 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -171,8 +173,17 @@ fun CatalogScreen(
     var selectedDecade by remember { mutableStateOf<Int?>(null) }
     var selectedDuration by remember { mutableStateOf<String?>(null) } // "90", "90-120", "120+"
     var selectedGenre by remember { mutableStateOf<String?>(null) }
+    var selectedCountry by remember { mutableStateOf<String?>(null) }
+    var selectedOrigLang by remember { mutableStateOf<String?>(null) }
+    var awardsOnly by remember { mutableStateOf(false) }
+    var timelineMode by remember { mutableStateOf(false) }
     var genres by remember { mutableStateOf<List<String>>(emptyList()) }
     var items by remember { mutableStateOf<List<BaseItemDto>?>(null) }
+
+    val commonCountries = listOf("España", "Francia", "Italia", "EE. UU.", "Reino Unido", "Japón", "Alemania", "Corea del Sur", "URSS", "Rusia", "Suecia", "Irán", "México", "Argentina")
+    val commonLangs = listOf("Español" to listOf("spa", "es"), "Inglés" to listOf("eng", "en"), "Francés" to listOf("fra", "fre", "fr"), "Italiano" to listOf("ita", "it"), "Japonés" to listOf("jpn", "ja"), "Alemán" to listOf("deu", "ger", "de"), "Coreano" to listOf("kor", "ko"), "Ruso" to listOf("rus", "ru"), "Portugués" to listOf("por", "pt"))
+    val langHints = mapOf("Español" to setOf("España", "México", "Argentina"), "Inglés" to setOf("EE. UU.", "Reino Unido", "Canadá", "Australia"), "Francés" to setOf("Francia", "Bélgica"), "Italiano" to setOf("Italia"), "Japonés" to setOf("Japón"), "Alemán" to setOf("Alemania", "Austria"), "Coreano" to setOf("Corea del Sur"), "Ruso" to setOf("URSS", "Rusia"), "Portugués" to setOf("Portugal", "Brasil"))
+    val awardRx = remember { Regex("palma de oro|palme d'or|le[oó]n de oro|golden lion|oso de oro|golden bear|concha de oro|golden shell|premio oscar|premios oscar|óscar|academy award|premio goya|premios goya|globo de oro|golden globe|bafta|premio c[eé]sar|festival de cannes|cannes|venecia|venice film festival|san sebasti[aá]n|donostia|berlinale|sundance") }
 
     LaunchedEffect(Unit) {
         libraries = repository.getLibraries().getOrDefault(emptyList())
@@ -183,7 +194,7 @@ fun CatalogScreen(
         genres = repository.getLibraryFilters(parentId = selectedLibId).getOrNull()?.genres ?: emptyList()
     }
 
-    LaunchedEffect(selectedLibId, onlyFavorites, sortBy, sortOrder, selectedDecade, selectedDuration, selectedGenre) {
+    LaunchedEffect(selectedLibId, onlyFavorites, sortBy, sortOrder, selectedDecade, selectedDuration, selectedGenre, selectedCountry, selectedOrigLang, awardsOnly) {
         items = null
         val raw = repository.getLibraryItems(
             parentId = selectedLibId,
@@ -193,17 +204,26 @@ fun CatalogScreen(
             isFavorite = if (onlyFavorites) true else null,
             genres = selectedGenre,
             years = selectedDecade?.let { (it..it + 9).joinToString(",") },
-            limit = 220
+            limit = if (selectedCountry != null || selectedOrigLang != null || awardsOnly || selectedDuration != null) 400 else 220
         ).getOrDefault(emptyList())
 
         items = raw.filter { item ->
             val mins = ((item.runTimeTicks ?: 0L) / 600_000_000L).toInt()
-            when (selectedDuration) {
+            val durOk = when (selectedDuration) {
                 "90" -> mins in 1..95
                 "90-120" -> mins in 90..125
                 "120+" -> mins > 120
                 else -> true
             }
+            val ctyOk = selectedCountry == null || item.normalizedCountries.any { it.equals(selectedCountry, true) }
+            val langOk = selectedOrigLang == null || run {
+                val codes = commonLangs.firstOrNull { it.first == selectedOrigLang }?.second.orEmpty()
+                val audio = item.mediaSources.firstOrNull()?.mediaStreams.orEmpty().filter { it.type.equals("Audio", true) }
+                if (audio.isNotEmpty()) audio.any { st -> codes.any { c -> st.language?.lowercase()?.startsWith(c) == true } }
+                else item.normalizedCountries.any { it in langHints[selectedOrigLang].orEmpty() }
+            }
+            val awOk = !awardsOnly || awardRx.containsMatchIn("${item.tags.joinToString(" ")} ${item.taglines.joinToString(" ")} ${item.overview.orEmpty()}".lowercase())
+            durOk && ctyOk && langOk && awOk
         }
     }
 
@@ -220,6 +240,9 @@ fun CatalogScreen(
                 Text(s.catalogAll, style = MaterialTheme.typography.headlineLarge, fontSize = 24.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconButton(onClick = { timelineMode = !timelineMode }) {
+                    Icon(if (timelineMode) Icons.Rounded.GridView else Icons.Rounded.Timeline, "Cronología", tint = if (timelineMode) CinefinColors.AccentFocus else CinefinColors.TextPrimary)
+                }
                 IconButton(onClick = onOpenRandomPicker) {
                     Icon(Icons.Rounded.Casino, s.random, tint = CinefinColors.Accent)
                 }
@@ -239,6 +262,7 @@ fun CatalogScreen(
                 MobileChip(lib.name, selectedLibId == lib.id && !onlyFavorites) { selectedLibId = lib.id; onlyFavorites = false }
             }
             item { MobileChip(s.favorite, onlyFavorites) { onlyFavorites = !onlyFavorites } }
+            item { MobileChip(if (s.isEnglish) "Award / festival" else "Con premio", awardsOnly) { awardsOnly = !awardsOnly } }
         }
 
         if (showFilters) {
@@ -265,6 +289,14 @@ fun CatalogScreen(
                         item { MobileChip(if (s.isEnglish) "All" else "Todas", selectedDecade == null) { selectedDecade = null } }
                         items(decades) { d -> MobileChip("${d}s", selectedDecade == d) { selectedDecade = d } }
                     }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item { MobileChip(if (s.isEnglish) "Any country" else "Cualquier país", selectedCountry == null) { selectedCountry = null } }
+                        items(commonCountries) { c -> MobileChip(c, selectedCountry == c) { selectedCountry = if (selectedCountry == c) null else c } }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item { MobileChip(if (s.isEnglish) "Any language" else "Cualquier idioma", selectedOrigLang == null) { selectedOrigLang = null } }
+                        items(commonLangs.map { it.first }) { l -> MobileChip(l, selectedOrigLang == l) { selectedOrigLang = if (selectedOrigLang == l) null else l } }
+                    }
                     if (genres.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             item { MobileChip(if (s.isEnglish) "Any genre" else "Cualquier género", selectedGenre == null) { selectedGenre = null } }
@@ -278,6 +310,24 @@ fun CatalogScreen(
         val list = items
         if (list == null) {
             LoadingView(s.homeLoading)
+        } else if (timelineMode) {
+            val byYear = remember(list) { list.groupBy { it.productionYear ?: 0 }.entries.sortedByDescending { it.key } }
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                items(byYear, key = { it.key }) { (year, group) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (year > 0) "$year" else "S/F", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = CinefinColors.AccentFocus)
+                            Text("${group.size}", fontSize = 11.sp, color = CinefinColors.TextMuted)
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(group, key = { it.id }) { PosterCard(it, repository, showRatings = showRatings) { onOpenItem(it) } }
+                        }
+                    }
+                }
+            }
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(116.dp),
@@ -427,6 +477,7 @@ fun PersonScreen(
     val s = LocalStrings.current
     var all by remember(personId) { mutableStateOf<List<BaseItemDto>?>(null) }
     var filter by remember { mutableStateOf("ALL") }
+    var timelineMode by remember { mutableStateOf(false) }
 
     LaunchedEffect(personId) {
         all = repository.getItemsByPerson(personId).getOrDefault(emptyList())
@@ -450,6 +501,9 @@ fun PersonScreen(
                 EyebrowText("${filtered.size} ${if (s.isEnglish) "TITLES" else "TÍTULOS"}")
                 Text(personName, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            IconButton(onClick = { timelineMode = !timelineMode }) {
+                Icon(if (timelineMode) Icons.Rounded.GridView else Icons.Rounded.Timeline, "Cronología", tint = if (timelineMode) CinefinColors.AccentFocus else CinefinColors.TextPrimary)
+            }
         }
         if (list == null) { LoadingView(s.homeLoading); return }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -458,13 +512,30 @@ fun PersonScreen(
             item { MobileChip(if (s.isEnglish) "Writer" else "Guionista", filter == "WRI") { filter = "WRI" } }
             item { MobileChip(if (s.isEnglish) "Cast" else "Intérprete", filter == "ACT") { filter = "ACT" } }
         }
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(116.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            items(filtered, key = { it.id }) { PosterCard(it, repository, width = Dp.Unspecified, showRatings = showRatings) { onOpenItem(it) } }
+        if (timelineMode) {
+            val byYear = remember(filtered) { filtered.groupBy { it.productionYear ?: 0 }.entries.sortedByDescending { it.key } }
+            LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                items(byYear, key = { it.key }) { (year, group) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (year > 0) "$year" else "S/F", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = CinefinColors.AccentFocus)
+                            Text("${group.size}", fontSize = 11.sp, color = CinefinColors.TextMuted)
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(group, key = { it.id }) { PosterCard(it, repository, showRatings = showRatings) { onOpenItem(it) } }
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(116.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                items(filtered, key = { it.id }) { PosterCard(it, repository, width = Dp.Unspecified, showRatings = showRatings) { onOpenItem(it) } }
+            }
         }
     }
 }

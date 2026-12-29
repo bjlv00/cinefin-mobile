@@ -191,6 +191,14 @@ fun SettingsScreen(
                         preferences.updatePlayerSettings(audioNightMode = false)
                     }
                 }
+                Text(if (s.isEnglish) "Credits countdown (next episode)" else "Cuenta atrás de créditos (siguiente episodio)", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0 to "Off", 15 to "15s", 30 to "30s", 45 to "45s", 60 to "60s", 90 to "90s").forEach { (sec, lbl) ->
+                        MobileChip(lbl, session.creditsCountdownSeconds == sec) {
+                            preferences.updatePlayerSettings(creditsCountdownSeconds = sec)
+                        }
+                    }
+                }
             }
         }
 
