@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Star
@@ -243,6 +245,8 @@ fun SectionHeader(
     title: String,
     eyebrow: String? = null,
     actionLabel: String? = null,
+    onScrollLeft: (() -> Unit)? = null,
+    onScrollRight: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     onAction: (() -> Unit)? = null
 ) {
@@ -263,17 +267,46 @@ fun SectionHeader(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        if (actionLabel != null && onAction != null) {
-            Text(
-                text = actionLabel,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, CinefinColors.Accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                    .clickable(onClick = onAction)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = CinefinColors.Accent
-            )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (onScrollLeft != null && onScrollRight != null) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(CinefinColors.SurfaceElevated)
+                        .border(1.dp, CinefinColors.Border, CircleShape)
+                        .clickable(onClick = onScrollLeft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "Anterior", tint = CinefinColors.Accent, modifier = Modifier.size(18.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(CinefinColors.SurfaceElevated)
+                        .border(1.dp, CinefinColors.Border, CircleShape)
+                        .clickable(onClick = onScrollRight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Siguiente", tint = CinefinColors.Accent, modifier = Modifier.size(18.dp))
+                }
+            }
+            if (actionLabel != null && onAction != null) {
+                Text(
+                    text = actionLabel,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(1.dp, CinefinColors.Accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                        .clickable(onClick = onAction)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CinefinColors.Accent
+                )
+            }
         }
     }
 }

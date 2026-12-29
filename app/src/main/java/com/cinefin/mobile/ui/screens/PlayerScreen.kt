@@ -72,6 +72,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import android.view.KeyEvent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -136,6 +142,7 @@ fun MobilePlayerScreen(
     onSubtitleSizeChange: (Float) -> Unit = {},
     onAspectModeChange: (String) -> Unit = {},
     onExit: () -> Unit,
+    onOpenSeries: (String) -> Unit = {},
     onPlayNext: (BaseItemDto) -> Unit
 ) {
     val s = LocalStrings.current
@@ -453,10 +460,46 @@ fun MobilePlayerScreen(
         posMs in start..end && it.type in setOf("Intro", "Recap", "Outro")
     }
 
+    val rootFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .focusRequester(rootFocus)
+            .focusable()
+            .onPreviewKeyEvent { ev ->
+                if (ev.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+                when (ev.nativeKeyEvent.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                        val jump = if (ev.nativeKeyEvent.repeatCount >= 6) 60_000L else 15_000L
+                        val target = (player.currentPosition - jump).coerceAtLeast(0L)
+                        player.seekTo(target)
+                        posMs = target
+                        seekFeedback = "-${jump / 1000}s"
+                        hudVisible = true
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        val jump = if (ev.nativeKeyEvent.repeatCount >= 6) 60_000L else 30_000L
+                        val target = (player.currentPosition + jump).coerceAtMost(durMs.coerceAtLeast(0L))
+                        player.seekTo(target)
+                        posMs = target
+                        seekFeedback = "+${jump / 1000}s"
+                        hudVisible = true
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> {
+                        if (!hudVisible) {
+                            if (player.isPlaying) player.pause() else player.play()
+                            hudVisible = true
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = {
@@ -605,6 +648,11 @@ fun MobilePlayerScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    if (!item.seriesId.isNullOrBlank()) {
+                        IconButton(onClick = { onOpenSeries(item.seriesId) }) {
+                            Icon(Icons.Rounded.Tv, if (s.isEnglish) "Full series" else "Ver serie", tint = CinefinColors.Accent)
+                        }
+                    }
                     IconButton(onClick = {
                         val url = plan?.streamUrl
                         if (!url.isNullOrBlank()) {

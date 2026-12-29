@@ -148,6 +148,10 @@ fun CinefinMobileRoot(
                 onSubtitleSizeChange = { preferences.updatePlayerSettings(subtitleSizeSp = it) },
                 onAspectModeChange = { preferences.updatePlayerSettings(aspectMode = it) },
                 onExit = ::popBack,
+                onOpenSeries = { sid ->
+                    popBack()
+                    navigate(MobileRoute.Detail(sid))
+                },
                 onPlayNext = { next ->
                     popBack()
                     navigate(MobileRoute.Player(next))

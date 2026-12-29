@@ -19,9 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -107,12 +110,43 @@ fun DetailScreen(
     var moreByDir by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
     var collections by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
     var seasons by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
-    var selectedSeasonId by remember(itemId) { mutableStateOf<String?>(null) }
-    var episodes by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
+    var allEpisodes by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
+    var selectedSeasonKey by remember(itemId) { mutableStateOf<String?>(null) }
+    var isLoadingSeries by remember(itemId) { mutableStateOf(false) }
     var selectedSourceId by remember(itemId) { mutableStateOf<String?>(null) }
     var filmAffinityRating by remember(itemId) { mutableStateOf<String?>(null) }
     var showTrailer by remember(itemId) { mutableStateOf(false) }
     var error by remember(itemId) { mutableStateOf<String?>(null) }
+
+    fun seasonKeyForEp(ep: BaseItemDto, sList: List<BaseItemDto>): String {
+        val byId = ep.seasonId?.takeIf { sid -> sList.any { it.id == sid } }
+        if (byId != null) return byId
+        val num = ep.parentIndexNumber ?: 1
+        return sList.firstOrNull { (it.indexNumber ?: 1) == num }?.id ?: "S$num"
+    }
+
+    val effectiveSeasons = remember(seasons, allEpisodes) {
+        if (seasons.isNotEmpty()) seasons.map { it.id to it.name }
+        else allEpisodes.mapNotNull { it.parentIndexNumber }.distinct().sorted()
+            .map { n -> "S$n" to if (n == 0) "Especiales" else "Temporada $n" }
+    }
+
+    val episodesBySeason = remember(effectiveSeasons, allEpisodes, seasons) {
+        val map = LinkedHashMap<String, List<BaseItemDto>>()
+        effectiveSeasons.forEach { (k, _) -> map[k] = emptyList() }
+        allEpisodes.groupBy { seasonKeyForEp(it, seasons) }.forEach { (k, eps) ->
+            map[k] = eps.sortedWith(compareBy<BaseItemDto> { it.parentIndexNumber ?: 0 }.thenBy { it.indexNumber ?: 0 })
+        }
+        map
+    }
+
+    val visibleEpisodes = remember(selectedSeasonKey, episodesBySeason, allEpisodes) {
+        when (selectedSeasonKey) {
+            "ALL" -> allEpisodes.sortedWith(compareBy<BaseItemDto> { it.parentIndexNumber ?: 0 }.thenBy { it.indexNumber ?: 0 })
+            null -> emptyList()
+            else -> episodesBySeason[selectedSeasonKey].orEmpty()
+        }
+    }
 
     LaunchedEffect(itemId) {
         error = null
@@ -123,25 +157,38 @@ fun DetailScreen(
         item = detail
         selectedSourceId = detail.mediaSources.firstOrNull()?.id
 
-        coroutineScope {
-            val simJob = async { repository.getSimilarItems(itemId).getOrDefault(emptyList()) }
-            val colJob = async { repository.getCollectionsForItem(itemId).getOrDefault(emptyList()) }
-            val dirId = detail.directors.firstOrNull()?.id
-            val dirJob = async {
-                if (dirId != null) {
-                    repository.getItemsByPerson(dirId).getOrDefault(emptyList()).filter { it.id != detail.id }
-                } else emptyList()
+        // Load series seasons + ALL episodes in parallel in one single batch call (0ms tab switch!)
+        if (detail.type == "Series") {
+            isLoadingSeries = true
+            launch {
+                coroutineScope {
+                    val sDef = async { repository.getSeasons(itemId).getOrDefault(emptyList()) }
+                    val epDef = async { repository.getEpisodes(itemId, seasonId = null).getOrDefault(emptyList()) }
+                    val sList = sDef.await()
+                    val epList = epDef.await().sortedWith(
+                        compareBy<BaseItemDto> { it.parentIndexNumber ?: 0 }.thenBy { it.indexNumber ?: 0 }
+                    )
+                    seasons = sList
+                    allEpisodes = epList
+                    val nextEp = epList.firstOrNull { it.userData?.played != true } ?: epList.firstOrNull()
+                    selectedSeasonKey = when {
+                        nextEp != null -> seasonKeyForEp(nextEp, sList)
+                        sList.isNotEmpty() -> sList.first().id
+                        epList.isNotEmpty() -> "S${epList.first().parentIndexNumber ?: 1}"
+                        else -> null
+                    }
+                    isLoadingSeries = false
+                }
             }
-            val seasonJob = async {
-                if (detail.type == "Series") repository.getSeasons(itemId).getOrDefault(emptyList()) else emptyList()
-            }
-            similar = simJob.await()
-            collections = colJob.await()
-            moreByDir = dirJob.await()
-            seasons = seasonJob.await()
-            seasons.firstOrNull()?.let { first ->
-                selectedSeasonId = first.id
-                episodes = repository.getEpisodes(itemId, first.id).getOrDefault(emptyList())
+        }
+
+        // Load secondary rows asynchronously without blocking header/episodes
+        launch { similar = repository.getSimilarItems(itemId).getOrDefault(emptyList()) }
+        launch { collections = repository.getCollectionsForItem(itemId).getOrDefault(emptyList()) }
+        val dirId = detail.directors.firstOrNull()?.id
+        if (dirId != null) {
+            launch {
+                moreByDir = repository.getItemsByPerson(dirId).getOrDefault(emptyList()).filter { it.id != detail.id }
             }
         }
     }
@@ -177,7 +224,7 @@ fun DetailScreen(
     val bg = repository.backdropImageUrl(dto, maxWidth = 1280)
     val poster = repository.primaryImageUrl(dto, maxWidth = 420)
     val rtScore = dto.criticRating?.roundToInt()
-    val targetPlayItem = if (dto.type == "Series") (episodes.firstOrNull { it.userData?.played != true } ?: episodes.firstOrNull() ?: dto) else dto
+    val targetPlayItem = if (dto.type == "Series") (allEpisodes.firstOrNull { it.userData?.played != true } ?: allEpisodes.firstOrNull() ?: dto) else dto
 
     Box(modifier = Modifier.fillMaxSize().background(CinefinColors.Background)) {
         LazyColumn(
@@ -355,6 +402,27 @@ fun DetailScreen(
                         }
                     }
 
+                    if (dto.isEpisode && !dto.seriesId.isNullOrBlank()) {
+                        CinefinButton(
+                            text = if (s.isEnglish) {
+                                dto.seriesName?.let { "Full series: $it" } ?: "Go to full series"
+                            } else {
+                                dto.seriesName?.let { "Ver serie completa: $it" } ?: "Ver toda la serie"
+                            },
+                            icon = Icons.Rounded.Tv,
+                            onClick = {
+                                onOpenItem(
+                                    BaseItemDto(
+                                        id = dto.seriesId,
+                                        name = dto.seriesName ?: "Serie",
+                                        type = "Series"
+                                    )
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
                     // Primary Play buttons (Spanish + Subtitles)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -427,52 +495,90 @@ fun DetailScreen(
                 }
             }
 
-            // Seasons & Episodes (Series)
-            if (seasons.isNotEmpty()) {
+            // Seasons & Episodes (Series) — single fast batch load, instant 0ms tab switching, all seasons & episodes
+            if (dto.type == "Series") {
                 item {
+                    val epRowState = rememberLazyListState()
+                    val totalWatched = remember(allEpisodes) { allEpisodes.count { it.isPlayed } }
                     Spacer(Modifier.height(10.dp))
-                    SectionHeader(if (s.isEnglish) "Episodes" else "Episodios", "SERIES")
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(seasons, key = { it.id }) { sea ->
-                            MobileChip(sea.name, selectedSeasonId == sea.id) {
-                                selectedSeasonId = sea.id
-                                scope.launch {
-                                    episodes = repository.getEpisodes(dto.id, sea.id).getOrDefault(emptyList())
+                    SectionHeader(
+                        title = if (s.isEnglish) "Seasons & episodes" else "Temporadas y episodios",
+                        eyebrow = when {
+                            isLoadingSeries -> if (s.isEnglish) "LOADING…" else "CARGANDO…"
+                            effectiveSeasons.isNotEmpty() -> "${effectiveSeasons.size} ${if (s.isEnglish) "SEASONS" else "TEMP."} · ${allEpisodes.size} EP. · $totalWatched ${if (s.isEnglish) "WATCHED" else "VISTOS"}"
+                            else -> "SERIES"
+                        },
+                        onScrollLeft = if (visibleEpisodes.isNotEmpty()) ({ scope.launch { epRowState.animateScrollBy(-460f) } }) else null,
+                        onScrollRight = if (visibleEpisodes.isNotEmpty()) ({ scope.launch { epRowState.animateScrollBy(460f) } }) else null
+                    )
+                    if (isLoadingSeries && allEpisodes.isEmpty()) {
+                        Text(
+                            if (s.isEnglish) "Loading all seasons and episodes…" else "Cargando todas las temporadas y capítulos…",
+                            color = CinefinColors.TextSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        )
+                    } else if (effectiveSeasons.isNotEmpty()) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(effectiveSeasons, key = { it.first }) { (sKey, sName) ->
+                                val sEps = episodesBySeason[sKey].orEmpty()
+                                val sWatched = sEps.count { it.isPlayed }
+                                val countTag = if (sEps.isNotEmpty()) " ($sWatched/${sEps.size})" else ""
+                                MobileChip("$sName$countTag", selectedSeasonKey == sKey) {
+                                    selectedSeasonKey = sKey
+                                }
+                            }
+                            if (effectiveSeasons.size > 1 && allEpisodes.isNotEmpty()) {
+                                item(key = "ALL") {
+                                    MobileChip(if (s.isEnglish) "All (${allEpisodes.size})" else "Todas (${allEpisodes.size})", selectedSeasonKey == "ALL") {
+                                        selectedSeasonKey = "ALL"
+                                    }
                                 }
                             }
                         }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(episodes, key = { it.id }) { ep ->
-                            LandscapeCard(
-                                item = ep,
-                                repository = repository,
-                                subtitle = listOfNotNull("Ep. ${ep.indexNumber ?: 1}", ep.formattedRuntime).joinToString(" · "),
-                                onClick = { onPlay(ep, null, false, false) }
-                            )
+                        Spacer(Modifier.height(8.dp))
+                        LazyRow(
+                            state = epRowState,
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(visibleEpisodes, key = { it.id }) { ep ->
+                                val code = if (selectedSeasonKey == "ALL") {
+                                    "T${ep.parentIndexNumber ?: 1}·E${ep.indexNumber ?: 1}"
+                                } else "Ep. ${ep.indexNumber ?: 1}"
+                                LandscapeCard(
+                                    item = ep,
+                                    repository = repository,
+                                    subtitle = listOfNotNull(code, ep.name.takeIf { it.isNotBlank() }, ep.formattedRuntime).joinToString(" · "),
+                                    onClick = { onPlay(ep, null, false, false) }
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Cast
+            // Cast (ALL cast members + horizontal scroll buttons)
             val cast = dto.people.filter { it.type == "Actor" }
             if (cast.isNotEmpty()) {
                 item {
+                    val castRowState = rememberLazyListState()
                     Spacer(Modifier.height(18.dp))
-                    SectionHeader(s.castTitle, "ACTOR")
+                    SectionHeader(
+                        title = s.castTitle,
+                        eyebrow = "${cast.size} ${if (s.isEnglish) "ACTORS" else "INTÉRPRETES"}",
+                        onScrollLeft = { scope.launch { castRowState.animateScrollBy(-420f) } },
+                        onScrollRight = { scope.launch { castRowState.animateScrollBy(420f) } }
+                    )
                     LazyRow(
+                        state = castRowState,
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(cast.take(18), key = { "${it.id}-${it.role}" }) { p ->
+                        items(cast, key = { "${it.id}-${it.role}-${it.name}" }) { p ->
                             PersonAvatarCard(p.id, p.name, p.role, p.primaryImageTag, repository) {
                                 onOpenPerson(p.id, p.name)
                             }
@@ -484,9 +590,16 @@ fun DetailScreen(
             // Ordered bottom strips: 1. Afines -> 2. Más del director -> 3. En colecciones
             if (similar.isNotEmpty()) {
                 item {
+                    val simRowState = rememberLazyListState()
                     Spacer(Modifier.height(20.dp))
-                    SectionHeader(s.similarTitle, s.similarEyebrow)
+                    SectionHeader(
+                        title = s.similarTitle,
+                        eyebrow = s.similarEyebrow,
+                        onScrollLeft = { scope.launch { simRowState.animateScrollBy(-420f) } },
+                        onScrollRight = { scope.launch { simRowState.animateScrollBy(420f) } }
+                    )
                     LazyRow(
+                        state = simRowState,
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -500,11 +613,19 @@ fun DetailScreen(
             val mainDir = dto.directors.firstOrNull()
             if (moreByDir.isNotEmpty() && mainDir != null) {
                 item {
+                    val dirRowState = rememberLazyListState()
                     Spacer(Modifier.height(20.dp))
-                    SectionHeader("${s.moreByDirector} ${mainDir.name}", s.moreByDirectorEyebrow, s.viewFilmography) {
+                    SectionHeader(
+                        title = "${s.moreByDirector} ${mainDir.name}",
+                        eyebrow = s.moreByDirectorEyebrow,
+                        actionLabel = s.viewFilmography,
+                        onScrollLeft = { scope.launch { dirRowState.animateScrollBy(-420f) } },
+                        onScrollRight = { scope.launch { dirRowState.animateScrollBy(420f) } }
+                    ) {
                         onOpenPerson(mainDir.id, mainDir.name)
                     }
                     LazyRow(
+                        state = dirRowState,
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -517,9 +638,16 @@ fun DetailScreen(
 
             if (collections.isNotEmpty()) {
                 item {
+                    val colRowState = rememberLazyListState()
                     Spacer(Modifier.height(20.dp))
-                    SectionHeader(s.inCollectionsTitle, s.collectionsTitle.uppercase())
+                    SectionHeader(
+                        title = s.inCollectionsTitle,
+                        eyebrow = s.collectionsTitle.uppercase(),
+                        onScrollLeft = { scope.launch { colRowState.animateScrollBy(-420f) } },
+                        onScrollRight = { scope.launch { colRowState.animateScrollBy(420f) } }
+                    )
                     LazyRow(
+                        state = colRowState,
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {

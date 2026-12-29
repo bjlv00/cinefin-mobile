@@ -16,8 +16,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -342,40 +346,68 @@ fun SearchScreen(
         val r = results ?: return
 
         LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
+            if (r.people.isNotEmpty()) {
+                item {
+                    val rowState = rememberLazyListState()
+                    val scope = rememberCoroutineScope()
+                    SectionHeader(
+                        title = if (s.isEnglish) "Directors & cast (open profile)" else "Directores e intérpretes (ver filmografía)",
+                        eyebrow = "${r.people.size} ${if (s.isEnglish) "PROFILES" else "PERFILES"}",
+                        onScrollLeft = { scope.launch { rowState.animateScrollBy(-420f) } },
+                        onScrollRight = { scope.launch { rowState.animateScrollBy(420f) } }
+                    )
+                    LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(r.people, key = { it.id }) { p ->
+                            PersonAvatarCard(p.id, p.name, if (s.isEnglish) "View profile ›" else "Ver ficha ›", p.imageTags["Primary"], repository) { onOpenPerson(p.id, p.name) }
+                        }
+                    }
+                }
+            }
             if (r.movies.isNotEmpty()) {
                 item {
-                    SectionHeader(if (s.isEnglish) "Movies" else "Películas", "${r.movies.size}")
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val rowState = rememberLazyListState()
+                    val scope = rememberCoroutineScope()
+                    Spacer(Modifier.height(16.dp))
+                    SectionHeader(
+                        title = if (s.isEnglish) "Movies" else "Películas",
+                        eyebrow = "${r.movies.size}",
+                        onScrollLeft = { scope.launch { rowState.animateScrollBy(-420f) } },
+                        onScrollRight = { scope.launch { rowState.animateScrollBy(420f) } }
+                    )
+                    LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(r.movies, key = { it.id }) { PosterCard(it, repository, showRatings = showRatings) { onOpenItem(it) } }
                     }
                 }
             }
             if (r.series.isNotEmpty()) {
                 item {
+                    val rowState = rememberLazyListState()
+                    val scope = rememberCoroutineScope()
                     Spacer(Modifier.height(16.dp))
-                    SectionHeader("Series", "${r.series.size}")
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionHeader(
+                        title = "Series",
+                        eyebrow = "${r.series.size}",
+                        onScrollLeft = { scope.launch { rowState.animateScrollBy(-420f) } },
+                        onScrollRight = { scope.launch { rowState.animateScrollBy(420f) } }
+                    )
+                    LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(r.series, key = { it.id }) { PosterCard(it, repository, showRatings = showRatings) { onOpenItem(it) } }
                     }
                 }
             }
             if (r.collections.isNotEmpty()) {
                 item {
+                    val rowState = rememberLazyListState()
+                    val scope = rememberCoroutineScope()
                     Spacer(Modifier.height(16.dp))
-                    SectionHeader(s.collectionsTitle, "${r.collections.size}")
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionHeader(
+                        title = s.collectionsTitle,
+                        eyebrow = "${r.collections.size}",
+                        onScrollLeft = { scope.launch { rowState.animateScrollBy(-420f) } },
+                        onScrollRight = { scope.launch { rowState.animateScrollBy(420f) } }
+                    )
+                    LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(r.collections, key = { it.id }) { PosterCard(it, repository, showRatings = false) { onOpenCollection(it.id, it.name) } }
-                    }
-                }
-            }
-            if (r.people.isNotEmpty()) {
-                item {
-                    Spacer(Modifier.height(16.dp))
-                    SectionHeader(if (s.isEnglish) "People" else "Personas", "${r.people.size}")
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(r.people, key = { it.id }) { p ->
-                            PersonAvatarCard(p.id, p.name, null, p.imageTags["Primary"], repository) { onOpenPerson(p.id, p.name) }
-                        }
                     }
                 }
             }
