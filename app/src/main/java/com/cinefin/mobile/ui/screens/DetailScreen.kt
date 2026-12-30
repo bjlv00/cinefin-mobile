@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Subtitles
@@ -106,7 +107,8 @@ fun DetailScreen(
     onPlay: (BaseItemDto, String?, Boolean, Boolean) -> Unit, // item, mediaSourceId, preferSubs, fromStart
     onOpenItem: (BaseItemDto) -> Unit,
     onOpenCollection: (String, String) -> Unit,
-    onOpenPerson: (String, String) -> Unit
+    onOpenPerson: (String, String) -> Unit,
+    onGoHome: () -> Unit = {}
 ) {
     val s = LocalStrings.current
     val ctx = LocalContext.current
@@ -261,14 +263,22 @@ fun DetailScreen(
                             )
                         )
                     )
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .statusBarsPadding()
-                            .padding(8.dp)
-                            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                    Row(
+                        modifier = Modifier.statusBarsPadding().padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = s.back, tint = CinefinColors.TextPrimary)
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = s.back, tint = CinefinColors.TextPrimary)
+                        }
+                        IconButton(
+                            onClick = onGoHome,
+                            modifier = Modifier.background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                        ) {
+                            Icon(Icons.Rounded.Home, contentDescription = if (s.isEnglish) "Home" else "Inicio", tint = CinefinColors.TextPrimary)
+                        }
                     }
 
                     Row(

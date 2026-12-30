@@ -121,8 +121,9 @@ fun SettingsScreen(
                 }
                 Text(if (s.isEnglish) "Default search source" else "Buscador por defecto", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MobileChip("Jellyfin", session.defaultSearchSource != "elementum") { preferences.updatePlayerSettings(defaultSearchSource = "jellyfin") }
+                    MobileChip("Jellyfin", session.defaultSearchSource != "elementum" && session.defaultSearchSource != "both") { preferences.updatePlayerSettings(defaultSearchSource = "jellyfin") }
                     MobileChip("Elementum", session.defaultSearchSource == "elementum") { preferences.updatePlayerSettings(defaultSearchSource = "elementum") }
+                    MobileChip(if (s.isEnglish) "Both" else "Ambos", session.defaultSearchSource == "both") { preferences.updatePlayerSettings(defaultSearchSource = "both") }
                 }
             }
         }

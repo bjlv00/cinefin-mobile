@@ -23,8 +23,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,8 +36,10 @@ import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Timeline
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -133,7 +137,8 @@ fun CollectionDetailScreen(
     repository: JellyfinRepository,
     showRatings: Boolean,
     onBack: () -> Unit,
-    onOpenItem: (BaseItemDto) -> Unit
+    onOpenItem: (BaseItemDto) -> Unit,
+    onGoHome: () -> Unit = {}
 ) {
     val s = LocalStrings.current
     var items by remember(collectionId) { mutableStateOf<List<BaseItemDto>?>(null) }
@@ -149,6 +154,9 @@ fun CollectionDetailScreen(
         ) {
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, s.back, tint = CinefinColors.TextPrimary)
+            }
+            IconButton(onClick = onGoHome) {
+                Icon(Icons.Rounded.Home, if (s.isEnglish) "Home" else "Inicio", tint = CinefinColors.TextPrimary)
             }
             Column(Modifier.weight(1f)) {
                 EyebrowText(s.featuredCollectionEyebrow)
@@ -192,7 +200,16 @@ fun CatalogScreen(
     var awardsOnly by remember { mutableStateOf(false) }
     var timelineMode by remember { mutableStateOf(false) }
     var genres by remember { mutableStateOf<List<String>>(emptyList()) }
-    var items by remember { mutableStateOf<List<BaseItemDto>?>(null) }
+    var rawItems by remember { mutableStateOf<List<BaseItemDto>>(emptyList()) }
+    var isLoadingFirst by remember { mutableStateOf(true) }
+    var isLoadingMore by remember { mutableStateOf(false) }
+    var canLoadMore by remember { mutableStateOf(true) }
+    var loadGen by remember { mutableStateOf(0) }
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+
+    val hasLocalFilter = selectedCountry != null || selectedOrigLang != null || awardsOnly || selectedDuration != null
+    val pageSize = if (hasLocalFilter) 200 else 60
 
     val commonCountries = listOf("España", "Francia", "Italia", "EE. UU.", "Reino Unido", "Japón", "Alemania", "Corea del Sur", "URSS", "Rusia", "Suecia", "Irán", "México", "Argentina")
     val commonLangs = listOf("Español" to listOf("spa", "es"), "Inglés" to listOf("eng", "en"), "Francés" to listOf("fra", "fre", "fr"), "Italiano" to listOf("ita", "it"), "Japonés" to listOf("jpn", "ja"), "Alemán" to listOf("deu", "ger", "de"), "Coreano" to listOf("kor", "ko"), "Ruso" to listOf("rus", "ru"), "Portugués" to listOf("por", "pt"))
@@ -208,9 +225,60 @@ fun CatalogScreen(
         genres = repository.getLibraryFilters(parentId = selectedLibId).getOrNull()?.genres ?: emptyList()
     }
 
+    fun applyLocalFilters(src: List<BaseItemDto>): List<BaseItemDto> = src.filter { item ->
+        val mins = ((item.runTimeTicks ?: 0L) / 600_000_000L).toInt()
+        val durOk = when (selectedDuration) {
+            "90" -> mins in 1..95
+            "90-120" -> mins in 90..125
+            "120+" -> mins > 120
+            else -> true
+        }
+        val ctyOk = selectedCountry == null || item.normalizedCountries.any { it.equals(selectedCountry, true) }
+        val langOk = selectedOrigLang == null || run {
+            val codes = commonLangs.firstOrNull { it.first == selectedOrigLang }?.second.orEmpty()
+            val audio = item.mediaSources.firstOrNull()?.mediaStreams.orEmpty().filter { it.type.equals("Audio", true) }
+            if (audio.isNotEmpty()) audio.any { st -> codes.any { c -> st.language?.lowercase()?.startsWith(c) == true } }
+            else item.normalizedCountries.any { it in langHints[selectedOrigLang].orEmpty() }
+        }
+        val awOk = !awardsOnly || awardRx.containsMatchIn("${item.tags.joinToString(" ")} ${item.taglines.joinToString(" ")} ${item.overview.orEmpty()}".lowercase())
+        durOk && ctyOk && langOk && awOk
+    }
+
+    val items: List<BaseItemDto>? = if (isLoadingFirst) null else remember(rawItems, selectedCountry, selectedOrigLang, awardsOnly, selectedDuration) {
+        applyLocalFilters(rawItems)
+    }
+
+    fun loadMorePage() {
+        if (isLoadingFirst || isLoadingMore || !canLoadMore) return
+        val gen = loadGen
+        isLoadingMore = true
+        scope.launch {
+            val next = repository.getLibraryItems(
+                parentId = selectedLibId,
+                includeItemTypes = "Movie,Series",
+                sortBy = sortBy,
+                sortOrder = sortOrder,
+                isFavorite = if (onlyFavorites) true else null,
+                genres = selectedGenre,
+                years = selectedDecade?.let { (it..it + 9).joinToString(",") },
+                startIndex = rawItems.size,
+                limit = pageSize
+            ).getOrDefault(emptyList())
+            if (gen == loadGen) {
+                rawItems = (rawItems + next).distinctBy { it.id }
+                canLoadMore = next.size >= pageSize
+                isLoadingMore = false
+            }
+        }
+    }
+
     LaunchedEffect(selectedLibId, onlyFavorites, sortBy, sortOrder, selectedDecade, selectedDuration, selectedGenre, selectedCountry, selectedOrigLang, awardsOnly) {
-        items = null
-        val raw = repository.getLibraryItems(
+        val gen = ++loadGen
+        isLoadingFirst = true
+        isLoadingMore = false
+        canLoadMore = true
+        rawItems = emptyList()
+        val first = repository.getLibraryItems(
             parentId = selectedLibId,
             includeItemTypes = "Movie,Series",
             sortBy = sortBy,
@@ -218,26 +286,31 @@ fun CatalogScreen(
             isFavorite = if (onlyFavorites) true else null,
             genres = selectedGenre,
             years = selectedDecade?.let { (it..it + 9).joinToString(",") },
-            limit = if (selectedCountry != null || selectedOrigLang != null || awardsOnly || selectedDuration != null) 400 else 220
+            startIndex = 0,
+            limit = pageSize
         ).getOrDefault(emptyList())
+        if (gen == loadGen) {
+            rawItems = first
+            canLoadMore = first.size >= pageSize
+            isLoadingFirst = false
+        }
+    }
 
-        items = raw.filter { item ->
-            val mins = ((item.runTimeTicks ?: 0L) / 600_000_000L).toInt()
-            val durOk = when (selectedDuration) {
-                "90" -> mins in 1..95
-                "90-120" -> mins in 90..125
-                "120+" -> mins > 120
-                else -> true
+    LaunchedEffect(gridState, canLoadMore, isLoadingMore, isLoadingFirst, rawItems.size) {
+        androidx.compose.runtime.snapshotFlow {
+            val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val total = gridState.layoutInfo.totalItemsCount
+            total > 0 && last >= total - 10
+        }.collect { nearEnd ->
+            if (nearEnd && canLoadMore && !isLoadingMore && !isLoadingFirst) {
+                loadMorePage()
             }
-            val ctyOk = selectedCountry == null || item.normalizedCountries.any { it.equals(selectedCountry, true) }
-            val langOk = selectedOrigLang == null || run {
-                val codes = commonLangs.firstOrNull { it.first == selectedOrigLang }?.second.orEmpty()
-                val audio = item.mediaSources.firstOrNull()?.mediaStreams.orEmpty().filter { it.type.equals("Audio", true) }
-                if (audio.isNotEmpty()) audio.any { st -> codes.any { c -> st.language?.lowercase()?.startsWith(c) == true } }
-                else item.normalizedCountries.any { it in langHints[selectedOrigLang].orEmpty() }
-            }
-            val awOk = !awardsOnly || awardRx.containsMatchIn("${item.tags.joinToString(" ")} ${item.taglines.joinToString(" ")} ${item.overview.orEmpty()}".lowercase())
-            durOk && ctyOk && langOk && awOk
+        }
+    }
+
+    LaunchedEffect(items?.size, rawItems.size, canLoadMore, isLoadingMore, isLoadingFirst) {
+        if (!isLoadingFirst && !isLoadingMore && canLoadMore && (items?.size ?: 0) < 18 && rawItems.size < 2500) {
+            loadMorePage()
         }
     }
 
@@ -344,6 +417,7 @@ fun CatalogScreen(
             }
         } else {
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Adaptive(116.dp),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -351,6 +425,22 @@ fun CatalogScreen(
             ) {
                 items(list, key = { it.id }) { item ->
                     PosterCard(item, repository, width = Dp.Unspecified, showRatings = showRatings) { onOpenItem(item) }
+                }
+                if (isLoadingMore) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = CinefinColors.Accent)
+                        }
+                    }
+                } else if (canLoadMore) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                            CinefinButton(
+                                text = if (s.isEnglish) "Load more" else "Cargar más",
+                                onClick = { loadMorePage() }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -370,7 +460,14 @@ fun SearchScreen(
     val session by repository.sessionFlow.collectAsState()
     val hasElementum = session.elementumEnabled && session.elementumUrl.isNotBlank()
     var searchSource by remember(hasElementum, session.defaultSearchSource) {
-        mutableStateOf(if (hasElementum && session.defaultSearchSource == "elementum") "elementum" else "jellyfin")
+        mutableStateOf(
+            when {
+                !hasElementum -> "jellyfin"
+                session.defaultSearchSource == "elementum" -> "elementum"
+                session.defaultSearchSource == "both" -> "both"
+                else -> "jellyfin"
+            }
+        )
     }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<SearchResults?>(null) }
@@ -389,17 +486,35 @@ fun SearchScreen(
         }
         loading = true
         delay(320)
-        if (searchSource == "elementum" && hasElementum) {
-            val cfg = ElementumConfig(session.elementumUrl, session.elementumUsername, session.elementumPassword)
-            val lang = if (s.isEnglish) "en" else "es"
-            coroutineScope {
-                val mDef = async { ElementumClient.search(cfg, q, "movie", lang).getOrDefault(emptyList()) }
-                val sDef = async { ElementumClient.search(cfg, q, "show", lang).getOrDefault(emptyList()) }
-                elMovies = mDef.await()
-                elShows = sDef.await()
+        when {
+            searchSource == "elementum" && hasElementum -> {
+                val cfg = ElementumConfig(session.elementumUrl, session.elementumUsername, session.elementumPassword)
+                val lang = if (s.isEnglish) "en" else "es"
+                results = null
+                coroutineScope {
+                    val mDef = async { ElementumClient.search(cfg, q, "movie", lang).getOrDefault(emptyList()) }
+                    val sDef = async { ElementumClient.search(cfg, q, "show", lang).getOrDefault(emptyList()) }
+                    elMovies = mDef.await()
+                    elShows = sDef.await()
+                }
             }
-        } else {
-            results = repository.searchAll(q).getOrNull()
+            searchSource == "both" && hasElementum -> {
+                val cfg = ElementumConfig(session.elementumUrl, session.elementumUsername, session.elementumPassword)
+                val lang = if (s.isEnglish) "en" else "es"
+                coroutineScope {
+                    val jfDef = async { repository.searchAll(q).getOrNull() }
+                    val mDef = async { ElementumClient.search(cfg, q, "movie", lang).getOrDefault(emptyList()) }
+                    val sDef = async { ElementumClient.search(cfg, q, "show", lang).getOrDefault(emptyList()) }
+                    results = jfDef.await()
+                    elMovies = mDef.await()
+                    elShows = sDef.await()
+                }
+            }
+            else -> {
+                elMovies = emptyList()
+                elShows = emptyList()
+                results = repository.searchAll(q).getOrNull()
+            }
         }
         loading = false
     }
@@ -433,48 +548,49 @@ fun SearchScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MobileChip("Jellyfin", searchSource == "jellyfin") { searchSource = "jellyfin" }
                     MobileChip("Elementum", searchSource == "elementum") { searchSource = "elementum" }
+                    MobileChip(if (s.isEnglish) "Both" else "Ambos", searchSource == "both") { searchSource = "both" }
                 }
             }
         }
 
         if (loading) { LoadingView(s.homeLoading); return }
-        if (searchSource == "elementum" && hasElementum) {
-            if (elMovies.isEmpty() && elShows.isEmpty()) return
-            LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
-                if (elMovies.isNotEmpty()) {
-                    item {
-                        SectionHeader(
-                            title = if (s.isEnglish) "Movies (Elementum)" else "Películas (Elementum)",
-                            eyebrow = "${elMovies.size}"
-                        )
-                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(elMovies, key = { "elm_${it.tmdbId}" }) { item ->
-                                MobileSearchElementumCard(item) { onOpenElementumItem(item) }
-                            }
-                        }
-                    }
-                }
-                if (elShows.isNotEmpty()) {
-                    item {
-                        Spacer(Modifier.height(16.dp))
-                        SectionHeader(
-                            title = if (s.isEnglish) "Series (Elementum)" else "Series (Elementum)",
-                            eyebrow = "${elShows.size}"
-                        )
-                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(elShows, key = { "els_${it.tmdbId}" }) { item ->
-                                MobileSearchElementumCard(item) { onOpenElementumItem(item) }
-                            }
-                        }
-                    }
-                }
-            }
-            return
-        }
-        val r = results ?: return
+        val r = results ?: SearchResults()
+        val showEl = (searchSource == "elementum" || searchSource == "both") && hasElementum
+        val showJf = searchSource != "elementum" || !hasElementum
+        if ((!showEl || (elMovies.isEmpty() && elShows.isEmpty())) &&
+            (!showJf || (r.people.isEmpty() && r.movies.isEmpty() && r.series.isEmpty() && r.collections.isEmpty()))
+        ) return
 
         LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
-            if (r.people.isNotEmpty()) {
+            if (showEl && elMovies.isNotEmpty()) {
+                item {
+                    SectionHeader(
+                        title = if (s.isEnglish) "Movies (Elementum)" else "Películas (Elementum)",
+                        eyebrow = "${elMovies.size}"
+                    )
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(elMovies, key = { "elm_${it.tmdbId}" }) { item ->
+                            MobileSearchElementumCard(item) { onOpenElementumItem(item) }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+            if (showEl && elShows.isNotEmpty()) {
+                item {
+                    SectionHeader(
+                        title = if (s.isEnglish) "Series (Elementum)" else "Series (Elementum)",
+                        eyebrow = "${elShows.size}"
+                    )
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(elShows, key = { "els_${it.tmdbId}" }) { item ->
+                            MobileSearchElementumCard(item) { onOpenElementumItem(item) }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+            if (showJf && r.people.isNotEmpty()) {
                 item {
                     val rowState = rememberLazyListState()
                     val scope = rememberCoroutineScope()
@@ -491,7 +607,7 @@ fun SearchScreen(
                     }
                 }
             }
-            if (r.movies.isNotEmpty()) {
+            if (showJf && r.movies.isNotEmpty()) {
                 item {
                     val rowState = rememberLazyListState()
                     val scope = rememberCoroutineScope()
@@ -507,7 +623,7 @@ fun SearchScreen(
                     }
                 }
             }
-            if (r.series.isNotEmpty()) {
+            if (showJf && r.series.isNotEmpty()) {
                 item {
                     val rowState = rememberLazyListState()
                     val scope = rememberCoroutineScope()
@@ -523,7 +639,7 @@ fun SearchScreen(
                     }
                 }
             }
-            if (r.collections.isNotEmpty()) {
+            if (showJf && r.collections.isNotEmpty()) {
                 item {
                     val rowState = rememberLazyListState()
                     val scope = rememberCoroutineScope()
@@ -586,7 +702,8 @@ fun PersonScreen(
     showRatings: Boolean,
     onBack: () -> Unit,
     onOpenItem: (BaseItemDto) -> Unit,
-    onOpenPerson: (String, String) -> Unit = { _, _ -> }
+    onOpenPerson: (String, String) -> Unit = { _, _ -> },
+    onGoHome: () -> Unit = {}
 ) {
     val s = LocalStrings.current
     var all by remember(personId) { mutableStateOf<List<BaseItemDto>?>(null) }
@@ -624,6 +741,7 @@ fun PersonScreen(
     Column(Modifier.fillMaxSize().background(CinefinColors.Background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, s.back, tint = CinefinColors.TextPrimary) }
+            IconButton(onClick = onGoHome) { Icon(Icons.Rounded.Home, if (s.isEnglish) "Home" else "Inicio", tint = CinefinColors.TextPrimary) }
             Column(Modifier.weight(1f)) {
                 EyebrowText("${filtered.size} ${if (s.isEnglish) "TITLES" else "TÍTULOS"}")
                 Text(personName, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -798,7 +916,8 @@ fun HistoryScreen(
 fun YearSummaryScreen(
     repository: JellyfinRepository,
     onBack: () -> Unit,
-    onOpenPerson: (String, String) -> Unit
+    onOpenPerson: (String, String) -> Unit,
+    onGoHome: () -> Unit = {}
 ) {
     val s = LocalStrings.current
     var summary by remember { mutableStateOf<YearSummaryData?>(null) }
@@ -811,6 +930,7 @@ fun YearSummaryScreen(
     Column(Modifier.fillMaxSize().background(CinefinColors.Background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, s.back, tint = CinefinColors.TextPrimary) }
+            IconButton(onClick = onGoHome) { Icon(Icons.Rounded.Home, if (s.isEnglish) "Home" else "Inicio", tint = CinefinColors.TextPrimary) }
             Text(s.yearSummary, style = MaterialTheme.typography.titleLarge)
         }
         val data = summary

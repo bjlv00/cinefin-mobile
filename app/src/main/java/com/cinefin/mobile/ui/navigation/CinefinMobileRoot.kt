@@ -114,6 +114,13 @@ fun CinefinMobileRoot(
             backStack.clear()
             backStack.add(route)
         } else {
+            // Ensure pressing Back during playback always returns to the title's detail screen
+            if (route is MobileRoute.Player) {
+                val cur = backStack.lastOrNull()
+                if (cur !is MobileRoute.Detail || cur.itemId != route.item.id) {
+                    backStack.add(MobileRoute.Detail(route.item.id))
+                }
+            }
             backStack.add(route)
         }
     }
@@ -229,6 +236,7 @@ fun CinefinMobileRoot(
                             repository = repository,
                             showRatings = session.showRatingsOnCards,
                             onBack = ::popBack,
+                            onGoHome = { navigate(MobileRoute.Home, clearToRoot = true) },
                             onOpenItem = { navigate(MobileRoute.Detail(it.id)) }
                         )
                         is MobileRoute.Catalog -> CatalogScreen(
@@ -257,6 +265,7 @@ fun CinefinMobileRoot(
                         is MobileRoute.YearSummary -> YearSummaryScreen(
                             repository = repository,
                             onBack = ::popBack,
+                            onGoHome = { navigate(MobileRoute.Home, clearToRoot = true) },
                             onOpenPerson = { id, name -> navigate(MobileRoute.Person(id, name)) }
                         )
                         is MobileRoute.Settings -> SettingsScreen(
@@ -281,6 +290,7 @@ fun CinefinMobileRoot(
                             showRatings = session.showRatingsOnCards,
                             onToggleWatchlist = { preferences.toggleWatchlist(it) },
                             onBack = ::popBack,
+                            onGoHome = { navigate(MobileRoute.Home, clearToRoot = true) },
                             onPlay = { item, srcId, subs, fromStart ->
                                 navigate(MobileRoute.Player(item, srcId, subs, fromStart))
                             },
@@ -294,6 +304,7 @@ fun CinefinMobileRoot(
                             repository = repository,
                             showRatings = session.showRatingsOnCards,
                             onBack = ::popBack,
+                            onGoHome = { navigate(MobileRoute.Home, clearToRoot = true) },
                             onOpenItem = { navigate(MobileRoute.Detail(it.id)) },
                             onOpenPerson = { id, name -> navigate(MobileRoute.Person(id, name)) }
                         )
