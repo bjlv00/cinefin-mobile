@@ -42,7 +42,79 @@ import com.cinefin.mobile.ui.components.CinefinFilmReelLoader
 import com.cinefin.mobile.ui.components.EyebrowText
 import com.cinefin.mobile.ui.i18n.LocalStrings
 import com.cinefin.mobile.ui.theme.CinefinColors
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.net.URLEncoder
+
+object MobileSyncPlayState {
+    val activeGroup = MutableStateFlow<Pair<String, String>?>(null)
+    @Volatile var remoteCommandHandler: ((String, Long?) -> Unit)? = null
+    private var webSocket: WebSocket? = null
+    private val wsClient = OkHttpClient()
+
+    fun connectSocket(serverUrl: String, accessToken: String, deviceId: String) {
+        if (webSocket != null) return
+        val base = serverUrl.trim().trimEnd('/')
+        val wsBase = when {
+            base.startsWith("https://") -> "wss://" + base.removePrefix("https://")
+            base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
+            else -> "ws://$base"
+        }
+        val url = "$wsBase/socket?api_key=${URLEncoder.encode(accessToken, "UTF-8")}&deviceId=${URLEncoder.encode(deviceId, "UTF-8")}"
+        runCatching {
+            val req = Request.Builder().url(url).build()
+            webSocket = wsClient.newWebSocket(req, object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    runCatching {
+                        val root = JSONObject(text)
+                        when (root.optString("MessageType")) {
+                            "SyncPlayCommand" -> {
+                                val data = root.optJSONObject("Data") ?: return
+                                val cmd = data.optString("Command")
+                                val ticks = if (data.has("PositionTicks") && !data.isNull("PositionTicks")) {
+                                    data.optLong("PositionTicks", -1L).takeIf { it >= 0L }
+                                } else null
+                                if (cmd.isNotBlank()) remoteCommandHandler?.invoke(cmd, ticks)
+                            }
+                            "SyncPlayGroupUpdate" -> {
+                                val data = root.optJSONObject("Data") ?: return
+                                when (data.optString("Type")) {
+                                    "GroupLeft" -> {
+                                        activeGroup.value = null
+                                        disconnectSocket()
+                                    }
+                                    "GroupJoined" -> {
+                                        val inner = data.optJSONObject("Data")
+                                        val id = inner?.optString("GroupId").orEmpty()
+                                        val name = inner?.optString("GroupName").orEmpty().ifBlank { "Grupo" }
+                                        if (id.isNotBlank()) activeGroup.value = id to name
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (this@MobileSyncPlayState.webSocket === webSocket) this@MobileSyncPlayState.webSocket = null
+                }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (this@MobileSyncPlayState.webSocket === webSocket) this@MobileSyncPlayState.webSocket = null
+                }
+            })
+        }
+    }
+
+    fun disconnectSocket() {
+        runCatching { webSocket?.close(1000, "Left SyncPlay") }
+        webSocket = null
+    }
+}
 
 @Composable
 fun SyncPlayDialog(
@@ -138,7 +210,12 @@ fun SyncPlayDialog(
                                 repository.createSyncPlayGroup(name)
                                     .onSuccess {
                                         status = if (s.isEnglish) "Group «$name» created." else "Grupo «$name» creado."
-                                        refresh()
+                                        val updated = repository.listSyncPlayGroups()
+                                        groups = updated
+                                        val realGroup = updated.firstOrNull { it.second.equals(name, ignoreCase = true) }
+                                        MobileSyncPlayState.activeGroup.value = realGroup ?: ("" to name)
+                                        val ses = repository.session
+                                        MobileSyncPlayState.connectSocket(ses.serverUrl, ses.accessToken, ses.deviceId)
                                     }
                                     .onFailure { status = "Error: ${it.message ?: ""}" }
                             }
@@ -151,6 +228,8 @@ fun SyncPlayDialog(
                             scope.launch {
                                 repository.leaveSyncPlayGroup()
                                     .onSuccess {
+                                        MobileSyncPlayState.activeGroup.value = null
+                                        MobileSyncPlayState.disconnectSocket()
                                         status = if (s.isEnglish) "Left group." else "Has salido del grupo."
                                         refresh()
                                     }
@@ -194,7 +273,12 @@ fun SyncPlayDialog(
                                     onClick = {
                                         scope.launch {
                                             repository.joinSyncPlayGroup(id)
-                                                .onSuccess { status = if (s.isEnglish) "Joined «$name»." else "Te has unido a «$name»." }
+                                                .onSuccess {
+                                                    MobileSyncPlayState.activeGroup.value = id to name
+                                                    val ses = repository.session
+                                                    MobileSyncPlayState.connectSocket(ses.serverUrl, ses.accessToken, ses.deviceId)
+                                                    status = if (s.isEnglish) "Joined «$name»." else "Te has unido a «$name»."
+                                                }
                                                 .onFailure { status = "Error: ${it.message ?: ""}" }
                                         }
                                     }

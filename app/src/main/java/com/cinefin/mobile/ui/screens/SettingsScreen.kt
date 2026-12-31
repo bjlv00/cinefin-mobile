@@ -468,8 +468,8 @@ fun SettingsScreen(
                                     scope.launch {
                                         ElementumClient.testConnection(
                                             ElementumConfig(elUrl, elUser, elPass)
-                                        ).onSuccess { ver ->
-                                            elStatus = if (s.isEnglish) "Connected · Elementum $ver" else "Conectado · Elementum $ver"
+                                        ).onSuccess { info ->
+                                            elStatus = if (s.isEnglish) "Connected · Elementum v${info.version}" else "Conectado · Elementum v${info.version}"
                                         }.onFailure { err ->
                                             elStatus = err.message ?: (if (s.isEnglish) "Connection error" else "Error de conexión")
                                         }

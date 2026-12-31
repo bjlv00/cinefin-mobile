@@ -177,6 +177,24 @@ fun CollectionDetailScreen(
     }
 }
 
+private object MobileCatalogCache {
+    var filterKey: String = ""
+    var rawItems: List<BaseItemDto> = emptyList()
+    var canLoadMore: Boolean = true
+    var selectedLibId: String? = null
+    var onlyFavorites: Boolean = false
+    var showFilters: Boolean = false
+    var sortBy: String = "DateCreated,SortName"
+    var sortOrder: String = "Descending"
+    var selectedDecade: Int? = null
+    var selectedDuration: String? = null
+    var selectedGenre: String? = null
+    var selectedCountry: String? = null
+    var selectedOrigLang: String? = null
+    var awardsOnly: Boolean = false
+    var timelineMode: Boolean = false
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CatalogScreen(
@@ -187,23 +205,23 @@ fun CatalogScreen(
 ) {
     val s = LocalStrings.current
     var libraries by remember { mutableStateOf<List<BaseItemDto>>(emptyList()) }
-    var selectedLibId by remember { mutableStateOf<String?>(null) }
-    var onlyFavorites by remember { mutableStateOf(false) }
-    var showFilters by remember { mutableStateOf(false) }
-    var sortBy by remember { mutableStateOf("DateCreated,SortName") }
-    var sortOrder by remember { mutableStateOf("Descending") }
-    var selectedDecade by remember { mutableStateOf<Int?>(null) }
-    var selectedDuration by remember { mutableStateOf<String?>(null) } // "90", "90-120", "120+"
-    var selectedGenre by remember { mutableStateOf<String?>(null) }
-    var selectedCountry by remember { mutableStateOf<String?>(null) }
-    var selectedOrigLang by remember { mutableStateOf<String?>(null) }
-    var awardsOnly by remember { mutableStateOf(false) }
-    var timelineMode by remember { mutableStateOf(false) }
+    var selectedLibId by remember { mutableStateOf(MobileCatalogCache.selectedLibId) }
+    var onlyFavorites by remember { mutableStateOf(MobileCatalogCache.onlyFavorites) }
+    var showFilters by remember { mutableStateOf(MobileCatalogCache.showFilters) }
+    var sortBy by remember { mutableStateOf(MobileCatalogCache.sortBy) }
+    var sortOrder by remember { mutableStateOf(MobileCatalogCache.sortOrder) }
+    var selectedDecade by remember { mutableStateOf(MobileCatalogCache.selectedDecade) }
+    var selectedDuration by remember { mutableStateOf(MobileCatalogCache.selectedDuration) } // "90", "90-120", "120+"
+    var selectedGenre by remember { mutableStateOf(MobileCatalogCache.selectedGenre) }
+    var selectedCountry by remember { mutableStateOf(MobileCatalogCache.selectedCountry) }
+    var selectedOrigLang by remember { mutableStateOf(MobileCatalogCache.selectedOrigLang) }
+    var awardsOnly by remember { mutableStateOf(MobileCatalogCache.awardsOnly) }
+    var timelineMode by remember { mutableStateOf(MobileCatalogCache.timelineMode) }
     var genres by remember { mutableStateOf<List<String>>(emptyList()) }
-    var rawItems by remember { mutableStateOf<List<BaseItemDto>>(emptyList()) }
-    var isLoadingFirst by remember { mutableStateOf(true) }
+    var rawItems by remember { mutableStateOf(MobileCatalogCache.rawItems) }
+    var isLoadingFirst by remember { mutableStateOf(MobileCatalogCache.rawItems.isEmpty()) }
     var isLoadingMore by remember { mutableStateOf(false) }
-    var canLoadMore by remember { mutableStateOf(true) }
+    var canLoadMore by remember { mutableStateOf(MobileCatalogCache.canLoadMore) }
     var loadGen by remember { mutableStateOf(0) }
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
@@ -272,7 +290,27 @@ fun CatalogScreen(
         }
     }
 
-    LaunchedEffect(selectedLibId, onlyFavorites, sortBy, sortOrder, selectedDecade, selectedDuration, selectedGenre, selectedCountry, selectedOrigLang, awardsOnly) {
+    LaunchedEffect(selectedLibId, onlyFavorites, sortBy, sortOrder, selectedDecade, selectedDuration, selectedGenre, selectedCountry, selectedOrigLang, awardsOnly, timelineMode, showFilters) {
+        MobileCatalogCache.selectedLibId = selectedLibId
+        MobileCatalogCache.onlyFavorites = onlyFavorites
+        MobileCatalogCache.showFilters = showFilters
+        MobileCatalogCache.sortBy = sortBy
+        MobileCatalogCache.sortOrder = sortOrder
+        MobileCatalogCache.selectedDecade = selectedDecade
+        MobileCatalogCache.selectedDuration = selectedDuration
+        MobileCatalogCache.selectedGenre = selectedGenre
+        MobileCatalogCache.selectedCountry = selectedCountry
+        MobileCatalogCache.selectedOrigLang = selectedOrigLang
+        MobileCatalogCache.awardsOnly = awardsOnly
+        MobileCatalogCache.timelineMode = timelineMode
+        val key = "$selectedLibId|$onlyFavorites|$sortBy|$sortOrder|$selectedDecade|$selectedDuration|$selectedGenre|$selectedCountry|$selectedOrigLang|$awardsOnly"
+        if (key == MobileCatalogCache.filterKey && MobileCatalogCache.rawItems.isNotEmpty()) {
+            rawItems = MobileCatalogCache.rawItems
+            canLoadMore = MobileCatalogCache.canLoadMore
+            isLoadingFirst = false
+            return@LaunchedEffect
+        }
+        MobileCatalogCache.filterKey = key
         val gen = ++loadGen
         isLoadingFirst = true
         isLoadingMore = false
@@ -294,6 +332,11 @@ fun CatalogScreen(
             canLoadMore = first.size >= pageSize
             isLoadingFirst = false
         }
+    }
+
+    LaunchedEffect(rawItems, canLoadMore) {
+        MobileCatalogCache.rawItems = rawItems
+        MobileCatalogCache.canLoadMore = canLoadMore
     }
 
     LaunchedEffect(gridState, canLoadMore, isLoadingMore, isLoadingFirst, rawItems.size) {
@@ -447,6 +490,15 @@ fun CatalogScreen(
     }
 }
 
+private object MobileSearchCache {
+    var query: String = ""
+    var source: String? = null
+    var lastExecKey: String = ""
+    var results: SearchResults? = null
+    var elMovies: List<ElementumMediaItem> = emptyList()
+    var elShows: List<ElementumMediaItem> = emptyList()
+}
+
 @Composable
 fun SearchScreen(
     repository: JellyfinRepository,
@@ -463,24 +515,39 @@ fun SearchScreen(
         mutableStateOf(
             when {
                 !hasElementum -> "jellyfin"
+                MobileSearchCache.source != null -> MobileSearchCache.source!!
                 session.defaultSearchSource == "elementum" -> "elementum"
                 session.defaultSearchSource == "both" -> "both"
                 else -> "jellyfin"
             }
         )
     }
-    var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<SearchResults?>(null) }
-    var elMovies by remember { mutableStateOf<List<ElementumMediaItem>>(emptyList()) }
-    var elShows by remember { mutableStateOf<List<ElementumMediaItem>>(emptyList()) }
+    var query by remember { mutableStateOf(MobileSearchCache.query) }
+    var results by remember { mutableStateOf(MobileSearchCache.results) }
+    var elMovies by remember { mutableStateOf(MobileSearchCache.elMovies) }
+    var elShows by remember { mutableStateOf(MobileSearchCache.elShows) }
     var loading by remember { mutableStateOf(false) }
 
     LaunchedEffect(query, searchSource) {
         val q = query.trim()
+        MobileSearchCache.query = query
+        MobileSearchCache.source = searchSource
         if (q.length < 2) {
             results = null
             elMovies = emptyList()
             elShows = emptyList()
+            MobileSearchCache.lastExecKey = ""
+            MobileSearchCache.results = null
+            MobileSearchCache.elMovies = emptyList()
+            MobileSearchCache.elShows = emptyList()
+            loading = false
+            return@LaunchedEffect
+        }
+        val execKey = "$searchSource|$q"
+        if (execKey == MobileSearchCache.lastExecKey) {
+            results = MobileSearchCache.results
+            elMovies = MobileSearchCache.elMovies
+            elShows = MobileSearchCache.elShows
             loading = false
             return@LaunchedEffect
         }
@@ -516,6 +583,10 @@ fun SearchScreen(
                 results = repository.searchAll(q).getOrNull()
             }
         }
+        MobileSearchCache.lastExecKey = execKey
+        MobileSearchCache.results = results
+        MobileSearchCache.elMovies = elMovies
+        MobileSearchCache.elShows = elShows
         loading = false
     }
 

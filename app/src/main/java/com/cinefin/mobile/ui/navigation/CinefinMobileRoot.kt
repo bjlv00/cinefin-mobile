@@ -114,10 +114,14 @@ fun CinefinMobileRoot(
             backStack.clear()
             backStack.add(route)
         } else {
-            // Ensure pressing Back during playback always returns to the title's detail screen
+            // Ensure pressing Back during playback returns to the title's detail screen,
+            // or keeps the parent Series detail screen when playing an episode from it.
             if (route is MobileRoute.Player) {
                 val cur = backStack.lastOrNull()
-                if (cur !is MobileRoute.Detail || cur.itemId != route.item.id) {
+                val onParentSeries = route.item.type.equals("Episode", ignoreCase = true) &&
+                    !route.item.seriesId.isNullOrBlank() &&
+                    cur is MobileRoute.Detail && cur.itemId == route.item.seriesId
+                if (!onParentSeries && (cur !is MobileRoute.Detail || cur.itemId != route.item.id)) {
                     backStack.add(MobileRoute.Detail(route.item.id))
                 }
             }
@@ -213,8 +217,27 @@ fun CinefinMobileRoot(
         BoxWithConstraints(Modifier.fillMaxSize().background(CinefinColors.Background)) {
             val useRail = maxWidth >= 600.dp
 
+            val saveableHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             val content: @Composable (Modifier) -> Unit = { mod ->
                 Box(mod.fillMaxSize().background(CinefinColors.Background)) {
+                    val screenKey = remember(current) {
+                        when (current) {
+                            is MobileRoute.Home -> "home"
+                            is MobileRoute.Collections -> "collections"
+                            is MobileRoute.CollectionDetail -> "col_${current.id}"
+                            is MobileRoute.Catalog -> "catalog"
+                            is MobileRoute.Search -> "search"
+                            is MobileRoute.History -> "history"
+                            is MobileRoute.YearSummary -> "year_summary"
+                            is MobileRoute.Settings -> "settings"
+                            is MobileRoute.Detail -> "detail_${current.itemId}"
+                            is MobileRoute.Person -> "person_${current.id}"
+                            is MobileRoute.Elementum -> "elementum"
+                            is MobileRoute.Player -> "player_${current.item.id}"
+                            is MobileRoute.ElementumPlayer -> "elplayer_${current.tmdbId}"
+                        }
+                    }
+                    saveableHolder.SaveableStateProvider(screenKey) {
                     when (current) {
                         is MobileRoute.Home -> HomeScreen(
                             repository = repository,
@@ -333,6 +356,7 @@ fun CinefinMobileRoot(
                             }
                         )
                         is MobileRoute.Player, is MobileRoute.ElementumPlayer -> Unit
+                    }
                     }
                 }
             }

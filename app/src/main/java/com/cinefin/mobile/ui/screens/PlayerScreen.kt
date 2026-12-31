@@ -341,12 +341,48 @@ fun MobilePlayerScreen(
         }
     }
 
-    // Player listener & disposal
+    // Player listener & disposal (+ SyncPlay bidirectional sync)
     DisposableEffect(player) {
+        var applyingRemoteSync = false
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        if (MobileSyncPlayState.activeGroup.value != null) {
+            val ses = repository.session
+            MobileSyncPlayState.connectSocket(ses.serverUrl, ses.accessToken, ses.deviceId)
+        }
+        MobileSyncPlayState.remoteCommandHandler = { cmd, ticks ->
+            mainHandler.post {
+                applyingRemoteSync = true
+                when (cmd) {
+                    "Pause" -> player.pause()
+                    "Unpause", "Play" -> player.play()
+                    "Seek" -> if (ticks != null) player.seekTo(ticks / 10_000L)
+                    "Stop" -> onExit()
+                }
+                mainHandler.postDelayed({ applyingRemoteSync = false }, 250L)
+            }
+        }
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 if (!playing) hudVisible = true
+                if (!applyingRemoteSync && MobileSyncPlayState.activeGroup.value != null) {
+                    scope.launch {
+                        if (playing) repository.syncPlayUnpause() else repository.syncPlayPause()
+                    }
+                }
+            }
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK &&
+                    !applyingRemoteSync &&
+                    MobileSyncPlayState.activeGroup.value != null
+                ) {
+                    val ticks = newPosition.positionMs.coerceAtLeast(0L) * 10_000L
+                    scope.launch { repository.syncPlaySeek(ticks) }
+                }
             }
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
@@ -442,6 +478,7 @@ fun MobilePlayerScreen(
         }
         player.addListener(listener)
         onDispose {
+            MobileSyncPlayState.remoteCommandHandler = null
             if (!hasStopped) {
                 hasStopped = true
                 val posTicks = player.currentPosition * 10_000L
