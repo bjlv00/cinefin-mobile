@@ -177,7 +177,7 @@ fun CollectionDetailScreen(
     }
 }
 
-private object MobileCatalogCache {
+internal object MobileCatalogCache {
     var filterKey: String = ""
     var rawItems: List<BaseItemDto> = emptyList()
     var canLoadMore: Boolean = true
@@ -193,6 +193,24 @@ private object MobileCatalogCache {
     var selectedOrigLang: String? = null
     var awardsOnly: Boolean = false
     var timelineMode: Boolean = false
+
+    fun clear() {
+        filterKey = ""
+        rawItems = emptyList()
+        canLoadMore = true
+        selectedLibId = null
+        onlyFavorites = false
+        showFilters = false
+        sortBy = "DateCreated,SortName"
+        sortOrder = "Descending"
+        selectedDecade = null
+        selectedDuration = null
+        selectedGenre = null
+        selectedCountry = null
+        selectedOrigLang = null
+        awardsOnly = false
+        timelineMode = false
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -490,13 +508,22 @@ fun CatalogScreen(
     }
 }
 
-private object MobileSearchCache {
+internal object MobileSearchCache {
     var query: String = ""
     var source: String? = null
     var lastExecKey: String = ""
     var results: SearchResults? = null
     var elMovies: List<ElementumMediaItem> = emptyList()
     var elShows: List<ElementumMediaItem> = emptyList()
+
+    fun clear() {
+        query = ""
+        source = null
+        lastExecKey = ""
+        results = null
+        elMovies = emptyList()
+        elShows = emptyList()
+    }
 }
 
 @Composable

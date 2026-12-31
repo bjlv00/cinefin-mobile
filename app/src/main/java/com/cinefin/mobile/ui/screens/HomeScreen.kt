@@ -80,7 +80,8 @@ fun HomeScreen(
     onOpenCollection: (String, String) -> Unit,
     onOpenCollections: () -> Unit,
     onOpenCatalog: () -> Unit,
-    onOpenRandomPicker: () -> Unit
+    onOpenRandomPicker: () -> Unit,
+    onToggleWatchlist: (String) -> Unit = {}
 ) {
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
@@ -142,7 +143,17 @@ fun HomeScreen(
                 item {
                     Spacer(Modifier.height(18.dp))
                     SectionHeader(s.watchlistTitle, "${home.watchlistItems.size} ${if (s.isEnglish) "TITLES" else "TÍTULOS"}")
-                    PosterRow(home.watchlistItems, repository, showRatings, onOpenItem)
+                    PosterRow(
+                        items = home.watchlistItems,
+                        repository = repository,
+                        showRatings = showRatings,
+                        onClick = onOpenItem,
+                        onRemove = { item ->
+                            onToggleWatchlist(item.id)
+                            feed = home.copy(watchlistItems = home.watchlistItems.filterNot { it.id == item.id })
+                        },
+                        removeContentDescription = if (s.isEnglish) "Remove from Watchlist" else "Quitar de Ver más tarde"
+                    )
                 }
             }
 
@@ -216,7 +227,7 @@ fun HomeScreen(
                 item {
                     Spacer(Modifier.height(18.dp))
                     SectionHeader(s.collectionsTitle, if (s.isEnglish) "SELECTION" else "SELECCIÓN", s.seeAll) { onOpenCollections() }
-                    PosterRow(home.featuredCollections, repository, false) { onOpenCollection(it.id, it.name) }
+                    PosterRow(home.featuredCollections, repository, false, onClick = { onOpenCollection(it.id, it.name) })
                 }
             }
 
@@ -393,14 +404,35 @@ private fun PosterRow(
     items: List<BaseItemDto>,
     repository: JellyfinRepository,
     showRatings: Boolean,
-    onClick: (BaseItemDto) -> Unit
+    onClick: (BaseItemDto) -> Unit,
+    onRemove: ((BaseItemDto) -> Unit)? = null,
+    removeContentDescription: String = ""
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(items, key = { it.id }) { item ->
-            PosterCard(item = item, repository = repository, showRatings = showRatings, onClick = { onClick(item) })
+            Box {
+                PosterCard(item = item, repository = repository, showRatings = showRatings, onClick = { onClick(item) })
+                if (onRemove != null) {
+                    IconButton(
+                        onClick = { onRemove(item) },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(26.dp)
+                            .background(Color.Black.copy(alpha = 0.72f), CircleShape)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = removeContentDescription,
+                            tint = CinefinColors.TextPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

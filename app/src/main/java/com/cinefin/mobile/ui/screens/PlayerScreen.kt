@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -808,6 +809,25 @@ fun MobilePlayerScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    val syncGroup by MobileSyncPlayState.activeGroup.collectAsState()
+                    syncGroup?.let { group ->
+                        Surface(
+                            color = CinefinColors.Accent.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(99.dp),
+                            border = BorderStroke(1.dp, CinefinColors.Accent.copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = "👥 ${group.second}",
+                                color = CinefinColors.AccentFocus,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .widthIn(max = 120.dp)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                     if (!item.seriesId.isNullOrBlank()) {
                         IconButton(onClick = { onOpenSeries(item.seriesId) }) {
                             Icon(Icons.Rounded.Tv, if (s.isEnglish) "Full series" else "Ver serie", tint = CinefinColors.Accent)

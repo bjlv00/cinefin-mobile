@@ -28,6 +28,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -106,6 +107,17 @@ fun CinefinMobileRoot(
     var showRandomPicker by remember { mutableStateOf(false) }
     var showScreensaver by remember { mutableStateOf(false) }
     var pendingElementumItem by remember { mutableStateOf<com.cinefin.mobile.data.api.ElementumMediaItem?>(null) }
+    val accountKey = "${session.serverUrl}|${session.userId}"
+    val prevAccountKey = remember { mutableStateOf(accountKey) }
+    LaunchedEffect(accountKey) {
+        if (prevAccountKey.value != accountKey) {
+            prevAccountKey.value = accountKey
+            com.cinefin.mobile.ui.screens.MobileCatalogCache.clear()
+            com.cinefin.mobile.ui.screens.MobileSearchCache.clear()
+            com.cinefin.mobile.ui.screens.MobileSyncPlayState.activeGroup.value = null
+            com.cinefin.mobile.ui.screens.MobileSyncPlayState.disconnectSocket()
+        }
+    }
     val backStack = remember { mutableStateListOf<MobileRoute>(MobileRoute.Home) }
     val current = backStack.lastOrNull() ?: MobileRoute.Home
 
@@ -237,6 +249,35 @@ fun CinefinMobileRoot(
                             is MobileRoute.ElementumPlayer -> "elplayer_${current.tmdbId}"
                         }
                     }
+                    val prevScreenKey = remember { mutableStateOf(screenKey) }
+                    LaunchedEffect(screenKey) {
+                        val prev = prevScreenKey.value
+                        if (prev != screenKey &&
+                            (prev.startsWith("detail_") || prev.startsWith("col_") || prev.startsWith("person_") ||
+                                prev.startsWith("player_") || prev.startsWith("elplayer_") || prev == "year_summary")
+                        ) {
+                            val stillInStack = backStack.any { r ->
+                                val k = when (r) {
+                                    is MobileRoute.Home -> "home"
+                                    is MobileRoute.Collections -> "collections"
+                                    is MobileRoute.CollectionDetail -> "col_${r.id}"
+                                    is MobileRoute.Catalog -> "catalog"
+                                    is MobileRoute.Search -> "search"
+                                    is MobileRoute.History -> "history"
+                                    is MobileRoute.YearSummary -> "year_summary"
+                                    is MobileRoute.Settings -> "settings"
+                                    is MobileRoute.Detail -> "detail_${r.itemId}"
+                                    is MobileRoute.Person -> "person_${r.id}"
+                                    is MobileRoute.Elementum -> "elementum"
+                                    is MobileRoute.Player -> "player_${r.item.id}"
+                                    is MobileRoute.ElementumPlayer -> "elplayer_${r.tmdbId}"
+                                }
+                                k == prev
+                            }
+                            if (!stillInStack) saveableHolder.removeState(prev)
+                        }
+                        prevScreenKey.value = screenKey
+                    }
                     saveableHolder.SaveableStateProvider(screenKey) {
                     when (current) {
                         is MobileRoute.Home -> HomeScreen(
@@ -247,7 +288,8 @@ fun CinefinMobileRoot(
                             onOpenCollection = { id, name -> navigate(MobileRoute.CollectionDetail(id, name)) },
                             onOpenCollections = { navigate(MobileRoute.Collections, clearToRoot = true) },
                             onOpenCatalog = { navigate(MobileRoute.Catalog, clearToRoot = true) },
-                            onOpenRandomPicker = { showRandomPicker = true }
+                            onOpenRandomPicker = { showRandomPicker = true },
+                            onToggleWatchlist = { preferences.toggleWatchlist(it) }
                         )
                         is MobileRoute.Collections -> CollectionsScreen(
                             repository = repository,
