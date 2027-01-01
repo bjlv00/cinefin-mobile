@@ -403,6 +403,7 @@ fun MobilePlayerScreen(
                 if (state == Player.STATE_ENDED) {
                     if (sleepOnEnd) onExit()
                     else if (nextEpisode != null) { showNextCountdown = true; countdownSec = 10 }
+                    else onExit()
                 }
             }
             override fun onTracksChanged(tracks: Tracks) {

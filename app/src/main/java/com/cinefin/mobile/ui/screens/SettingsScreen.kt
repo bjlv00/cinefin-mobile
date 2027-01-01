@@ -191,6 +191,19 @@ fun SettingsScreen(
                         preferences.updatePlayerSettings(dynamicAccent = true)
                     }
                 }
+                Text(if (s.isEnglish) "Interface font size" else "Tamaño de letra de la interfaz", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        0.9f to if (s.isEnglish) "Small" else "Pequeño",
+                        1.0f to "Normal",
+                        1.15f to if (s.isEnglish) "Large" else "Grande",
+                        1.3f to if (s.isEnglish) "Extra large" else "Muy grande"
+                    ).forEach { (sc, lbl) ->
+                        MobileChip(lbl, kotlin.math.abs(session.uiFontScale - sc) < 0.02f) {
+                            preferences.updatePlayerSettings(uiFontScale = sc)
+                        }
+                    }
+                }
             }
         }
 

@@ -120,7 +120,6 @@ fun DetailScreen(
     var specialFeatures by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
     var dynamicAccentColor by remember(itemId) { mutableStateOf<Color?>(null) }
     var moreByDir by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
-    var collections by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
     var seasons by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
     var allEpisodes by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
     var selectedSeasonKey by remember(itemId) { mutableStateOf<String?>(null) }
@@ -196,9 +195,14 @@ fun DetailScreen(
         }
 
         // Load secondary rows asynchronously without blocking header/episodes
-        launch { similar = repository.getSimilarItems(itemId).getOrDefault(emptyList()) }
+        val dirIds = detail.directors.mapNotNull { it.id.takeIf { id -> id.isNotBlank() } }.toSet()
+        launch {
+            similar = repository.getSimilarItems(itemId).getOrDefault(emptyList())
+                .filterNot { sim ->
+                    dirIds.isNotEmpty() && sim.directors.any { it.id in dirIds }
+                }
+        }
         launch { specialFeatures = repository.getSpecialFeatures(itemId).getOrDefault(emptyList()) }
-        launch { collections = repository.getCollectionsForItem(itemId).getOrDefault(emptyList()) }
         val dirId = detail.directors.firstOrNull()?.id
         if (dirId != null) {
             launch {
@@ -848,27 +852,6 @@ fun DetailScreen(
                 }
             }
 
-            if (collections.isNotEmpty()) {
-                item {
-                    val colRowState = rememberLazyListState()
-                    Spacer(Modifier.height(20.dp))
-                    SectionHeader(
-                        title = s.inCollectionsTitle,
-                        eyebrow = s.collectionsTitle.uppercase(),
-                        onScrollLeft = { scope.launch { colRowState.animateScrollBy(-420f) } },
-                        onScrollRight = { scope.launch { colRowState.animateScrollBy(420f) } }
-                    )
-                    LazyRow(
-                        state = colRowState,
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(collections, key = { it.id }) { col ->
-                            PosterCard(col, repository, showRatings = false, onClick = { onOpenCollection(col.id, col.name) })
-                        }
-                    }
-                }
-            }
         }
 
         if (showTrailer) {

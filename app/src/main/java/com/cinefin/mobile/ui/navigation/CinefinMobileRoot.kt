@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
@@ -70,6 +71,7 @@ private sealed interface MobileRoute {
     data object Collections : MobileRoute
     data class CollectionDetail(val id: String, val name: String) : MobileRoute
     data object Catalog : MobileRoute
+    data object Favorites : MobileRoute
     data object Search : MobileRoute
     data object History : MobileRoute
     data object YearSummary : MobileRoute
@@ -145,7 +147,17 @@ fun CinefinMobileRoot(
         if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
     }
 
-    CompositionLocalProvider(LocalStrings provides strings) {
+    val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+    val scaledDensity = remember(baseDensity, session.uiFontScale) {
+        androidx.compose.ui.unit.Density(
+            density = baseDensity.density,
+            fontScale = baseDensity.fontScale * session.uiFontScale.coerceIn(0.85f, 1.4f)
+        )
+    }
+    CompositionLocalProvider(
+        LocalStrings provides strings,
+        androidx.compose.ui.platform.LocalDensity provides scaledDensity
+    ) {
         if (!session.isAuthenticated || showLogin) {
             LoginScreen(
                 repository = repository,
@@ -218,6 +230,7 @@ fun CinefinMobileRoot(
             add(NavTab(MobileRoute.Home, Icons.Rounded.Home, strings.navHome))
             add(NavTab(MobileRoute.Collections, Icons.Rounded.CollectionsBookmark, strings.navCollections))
             add(NavTab(MobileRoute.Catalog, Icons.Rounded.GridView, strings.navCatalog))
+            add(NavTab(MobileRoute.Favorites, Icons.Rounded.Favorite, if (strings.isEnglish) "Favorites" else "Favoritos"))
             add(NavTab(MobileRoute.Search, Icons.Rounded.Search, strings.navSearch))
             if (showElementum) {
                 add(NavTab(MobileRoute.Elementum, Icons.Rounded.CloudQueue, "Elementum"))
@@ -238,6 +251,7 @@ fun CinefinMobileRoot(
                             is MobileRoute.Collections -> "collections"
                             is MobileRoute.CollectionDetail -> "col_${current.id}"
                             is MobileRoute.Catalog -> "catalog"
+                            is MobileRoute.Favorites -> "favorites"
                             is MobileRoute.Search -> "search"
                             is MobileRoute.History -> "history"
                             is MobileRoute.YearSummary -> "year_summary"
@@ -262,6 +276,7 @@ fun CinefinMobileRoot(
                                     is MobileRoute.Collections -> "collections"
                                     is MobileRoute.CollectionDetail -> "col_${r.id}"
                                     is MobileRoute.Catalog -> "catalog"
+                                    is MobileRoute.Favorites -> "favorites"
                                     is MobileRoute.Search -> "search"
                                     is MobileRoute.History -> "history"
                                     is MobileRoute.YearSummary -> "year_summary"
@@ -326,6 +341,11 @@ fun CinefinMobileRoot(
                             showRatings = session.showRatingsOnCards,
                             onOpenItem = { navigate(MobileRoute.Detail(it.id)) },
                             onOpenSummary = { navigate(MobileRoute.YearSummary) }
+                        )
+                        is MobileRoute.Favorites -> com.cinefin.mobile.ui.screens.FavoritesScreen(
+                            repository = repository,
+                            showRatings = session.showRatingsOnCards,
+                            onOpenItem = { navigate(MobileRoute.Detail(it.id)) }
                         )
                         is MobileRoute.YearSummary -> YearSummaryScreen(
                             repository = repository,

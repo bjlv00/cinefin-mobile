@@ -972,6 +972,59 @@ fun PersonScreen(
 }
 
 @Composable
+fun FavoritesScreen(
+    repository: JellyfinRepository,
+    showRatings: Boolean,
+    onOpenItem: (BaseItemDto) -> Unit
+) {
+    val s = LocalStrings.current
+    var items by remember { mutableStateOf<List<BaseItemDto>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        repository.getFavorites(limit = 200)
+            .onSuccess { items = it }
+            .onFailure { error = it.message }
+    }
+
+    val list = items
+    when {
+        list == null && error == null -> LoadingView(if (s.isEnglish) "Loading favorites…" else "Cargando favoritos…")
+        list == null && error != null -> ErrorView(error ?: "Error", s.retry) { items = null }
+        else -> Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CinefinColors.Background)
+                .statusBarsPadding()
+        ) {
+            SectionHeader(
+                title = if (s.isEnglish) "Favorites" else "Favoritos",
+                eyebrow = "${list?.size ?: 0} ${if (s.isEnglish) "TITLES" else "TÍTULOS"}"
+            )
+            if (list.isNullOrEmpty()) {
+                Text(
+                    text = if (s.isEnglish) "You have no favorite titles yet." else "Aún no tienes títulos marcados como favoritos.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CinefinColors.TextSecondary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)
+                )
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 112.dp),
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    items(list, key = { it.id }) { dto ->
+                        PosterCard(dto, repository, showRatings = showRatings, onClick = { onOpenItem(dto) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun HistoryScreen(
     repository: JellyfinRepository,
     showRatings: Boolean,
