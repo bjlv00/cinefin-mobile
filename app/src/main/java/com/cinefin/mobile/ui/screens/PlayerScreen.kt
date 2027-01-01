@@ -86,6 +86,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import android.view.KeyEvent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -131,6 +132,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -171,6 +173,16 @@ fun MobilePlayerScreen(
     var openPanel by remember { mutableStateOf<String?>(null) } // audio | subs | chapters | sleep
     var speed by remember { mutableFloatStateOf(1f) }
     var subtitleSizeSp by remember(session.subtitleSizeSp) { mutableFloatStateOf(session.subtitleSizeSp.coerceIn(14f, 36f)) }
+    var subtitlePosition by remember(session.subtitlePosition) { mutableStateOf(session.subtitlePosition) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubPosMs by remember { mutableLongStateOf(0L) }
+    var remoteSubResults by remember { mutableStateOf<List<com.cinefin.mobile.data.model.RemoteSubtitleInfo>>(emptyList()) }
+    var remoteSubStatus by remember { mutableStateOf<String?>(null) }
+    var isSearchingRemoteSubs by remember { mutableStateOf(false) }
+    var detailMeta by remember(item.id) { mutableStateOf(item) }
+    LaunchedEffect(item.id) {
+        repository.getItemDetail(item.id).getOrNull()?.let { detailMeta = it }
+    }
     var aspectMode by remember(session.aspectMode) { mutableStateOf(session.aspectMode) }
     var hasStopped by remember { mutableStateOf(false) }
     var appliedInitialSub by remember { mutableStateOf(false) }
@@ -682,7 +694,12 @@ fun MobilePlayerScreen(
                         )
                     )
                     setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
-                    setBottomPaddingFraction(0.08f)
+                    val padFrac = when (subtitlePosition) {
+                        "mid" -> 0.14f
+                        "high" -> 0.22f
+                        else -> 0.08f
+                    }
+                    setBottomPaddingFraction(padFrac)
                 }
             },
             modifier = Modifier.fillMaxSize()
@@ -869,14 +886,84 @@ fun MobilePlayerScreen(
                         .padding(horizontal = 18.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (isScrubbing && durMs > 0L) {
+                        val tpMap = detailMeta.trickplay
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (tpMap.isNotEmpty()) {
+                                val msKey = plan?.mediaSource?.id?.takeIf { tpMap.containsKey(it) } ?: tpMap.keys.first()
+                                val byWidth = tpMap[msKey]
+                                val widthEntry = byWidth?.entries
+                                    ?.sortedBy { it.key.toIntOrNull() ?: Int.MAX_VALUE }
+                                    ?.firstOrNull { (it.key.toIntOrNull() ?: 0) >= 240 }
+                                    ?: byWidth?.entries?.lastOrNull()
+                                if (widthEntry != null && widthEntry.value.interval > 0L) {
+                                    val info = widthEntry.value
+                                    val tw = info.tileWidth.coerceAtLeast(1)
+                                    val th = info.tileHeight.coerceAtLeast(1)
+                                    val frameIdx = (scrubPosMs / info.interval).toInt().coerceAtLeast(0)
+                                    val perSheet = tw * th
+                                    val sheetIdx = frameIdx / perSheet
+                                    val inSheet = frameIdx % perSheet
+                                    val col = inSheet % tw
+                                    val row = inSheet / tw
+                                    val sheetUrl = repository.trickplayTileUrl(item.id, widthEntry.key.toIntOrNull() ?: info.width, sheetIdx, msKey)
+                                    var tileBmp by remember(sheetUrl, col, row) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                                    LaunchedEffect(sheetUrl, col, row) {
+                                        tileBmp = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                val loader = coil.ImageLoader(ctx)
+                                                val req = coil.request.ImageRequest.Builder(ctx).data(sheetUrl).allowHardware(false).build()
+                                                val full = (loader.execute(req).drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                                                    ?: return@runCatching null
+                                                val cw = (full.width / tw).coerceAtLeast(1)
+                                                val ch = (full.height / th).coerceAtLeast(1)
+                                                val sx = (col * cw).coerceIn(0, (full.width - cw).coerceAtLeast(0))
+                                                val sy = (row * ch).coerceIn(0, (full.height - ch).coerceAtLeast(0))
+                                                android.graphics.Bitmap.createBitmap(full, sx, sy, cw, ch)
+                                            }.getOrNull()
+                                        }
+                                    }
+                                    tileBmp?.let { bmp ->
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            border = BorderStroke(1.dp, CinefinColors.Accent.copy(alpha = 0.65f)),
+                                            color = Color.Black
+                                        ) {
+                                            androidx.compose.foundation.Image(
+                                                bitmap = bmp.asImageBitmap(),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(width = 160.dp, height = 90.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Text(
+                                text = formatMs(scrubPosMs),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CinefinColors.AccentFocus
+                            )
+                        }
+                    }
                     Slider(
-                        value = if (durMs > 0) (posMs.toFloat() / durMs).coerceIn(0f, 1f) else 0f,
+                        value = if (durMs > 0) ((if (isScrubbing) scrubPosMs else posMs).toFloat() / durMs).coerceIn(0f, 1f) else 0f,
                         onValueChange = { frac ->
                             if (durMs > 0) {
-                                val target = (frac * durMs).toLong()
-                                posMs = target
-                                player.seekTo(target)
+                                isScrubbing = true
+                                scrubPosMs = (frac * durMs).toLong()
                             }
+                        },
+                        onValueChangeFinished = {
+                            if (durMs > 0 && isScrubbing) {
+                                posMs = scrubPosMs
+                                player.seekTo(scrubPosMs)
+                            }
+                            isScrubbing = false
                         },
                         colors = SliderDefaults.colors(
                             thumbColor = CinefinColors.AccentFocus,
@@ -1042,6 +1129,34 @@ fun MobilePlayerScreen(
                                     onSubtitleSizeChange(next)
                                 }
                             }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("low" to if (s.isEnglish) "Low" else "Baja", "mid" to if (s.isEnglish) "Mid" else "Media", "high" to if (s.isEnglish) "High" else "Alta").forEach { (pos, lbl) ->
+                                    MobileChip(lbl, subtitlePosition == pos) {
+                                        subtitlePosition = pos
+                                        repository.prefs.updatePlayerSettings(subtitlePosition = pos)
+                                    }
+                                }
+                                MobileChip(if (s.isEnglish) "Search remote" else "Buscar remotos", false) {
+                                    openPanel = "rsubs"
+                                    remoteSubStatus = null
+                                    isSearchingRemoteSubs = true
+                                    scope.launch {
+                                        repository.searchRemoteSubtitles(item.id, session.preferredSubtitleLang)
+                                            .onSuccess { list ->
+                                                remoteSubResults = list.take(15)
+                                                if (list.isEmpty()) remoteSubStatus = if (s.isEnglish) "No remote subtitles found." else "Sin subtítulos remotos (revisa OpenSubtitles en Jellyfin)."
+                                            }
+                                            .onFailure {
+                                                remoteSubResults = emptyList()
+                                                remoteSubStatus = if (s.isEnglish) "Could not search remote subtitles." else "Error al buscar subtítulos remotos."
+                                            }
+                                        isSearchingRemoteSubs = false
+                                    }
+                                }
+                            }
                             MobileChip("Off", false) {
                                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -1074,6 +1189,29 @@ fun MobilePlayerScreen(
                                 MobileChip("${ch.name ?: "Cap."} · ${formatMs(ms)}", false) {
                                     player.seekTo(ms)
                                     openPanel = null
+                                }
+                            }
+                        }
+                        "rsubs" -> {
+                            EyebrowText(if (s.isEnglish) "REMOTE SUBTITLES" else "SUBTÍTULOS REMOTOS")
+                            if (isSearchingRemoteSubs) {
+                                Text(if (s.isEnglish) "Searching…" else "Buscando en Jellyfin…", fontSize = 12.sp, color = CinefinColors.TextSecondary)
+                            }
+                            remoteSubStatus?.let { msg ->
+                                Text(msg, fontSize = 12.sp, color = CinefinColors.TextSecondary)
+                            }
+                            remoteSubResults.forEach { rs ->
+                                MobileChip(rs.name ?: rs.format ?: "Subtitle", false) {
+                                    scope.launch {
+                                        repository.downloadRemoteSubtitle(item.id, rs.id)
+                                            .onSuccess {
+                                                Toast.makeText(ctx, if (s.isEnglish) "Subtitle downloaded" else "Subtítulo descargado", Toast.LENGTH_SHORT).show()
+                                                openPanel = null
+                                            }
+                                            .onFailure {
+                                                Toast.makeText(ctx, "Error: ${it.message}", Toast.LENGTH_SHORT).show()
+                                            }
+                                    }
                                 }
                             }
                         }

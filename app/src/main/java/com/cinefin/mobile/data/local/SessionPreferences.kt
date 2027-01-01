@@ -49,6 +49,7 @@ data class SessionState(
     // UI & Screensaver
     val screensaverMinutes: Int = 5,
     val showRatingsOnCards: Boolean = true,
+    val dynamicAccent: Boolean = false,
     val appLanguage: String = "es", // es, en
     val defaultSearchSource: String = "jellyfin", // jellyfin, elementum
     // Optional standalone Elementum server (generic BYO-server integration, off by default)
@@ -171,6 +172,7 @@ class SessionPreferences(context: Context) {
             subtitlePosition = prefs.getString(KEY_SUB_POSITION, "low") ?: "low",
             screensaverMinutes = prefs.getInt(KEY_SCREENSAVER_MINUTES, 5),
             showRatingsOnCards = prefs.getBoolean(KEY_SHOW_RATINGS_CARDS, true),
+            dynamicAccent = prefs.getBoolean(KEY_DYNAMIC_ACCENT, false),
             appLanguage = prefs.getString(KEY_APP_LANGUAGE, "es") ?: "es",
             defaultSearchSource = prefs.getString(KEY_DEFAULT_SEARCH_SOURCE, "jellyfin") ?: "jellyfin",
             elementumEnabled = prefs.getBoolean(KEY_ELEMENTUM_ENABLED, false),
@@ -252,6 +254,7 @@ class SessionPreferences(context: Context) {
         subtitlePosition: String = current.subtitlePosition,
         screensaverMinutes: Int = current.screensaverMinutes,
         showRatingsOnCards: Boolean = current.showRatingsOnCards,
+        dynamicAccent: Boolean = current.dynamicAccent,
         appLanguage: String = current.appLanguage,
         defaultSearchSource: String = current.defaultSearchSource
     ) {
@@ -275,6 +278,7 @@ class SessionPreferences(context: Context) {
             .putString(KEY_SUB_POSITION, subtitlePosition)
             .putInt(KEY_SCREENSAVER_MINUTES, screensaverMinutes)
             .putBoolean(KEY_SHOW_RATINGS_CARDS, showRatingsOnCards)
+            .putBoolean(KEY_DYNAMIC_ACCENT, dynamicAccent)
             .putString(KEY_APP_LANGUAGE, appLanguage)
             .putString(KEY_DEFAULT_SEARCH_SOURCE, defaultSearchSource)
             .apply()
@@ -589,6 +593,7 @@ class SessionPreferences(context: Context) {
         private const val KEY_SUB_POSITION = "sub_position"
         private const val KEY_SCREENSAVER_MINUTES = "screensaver_minutes"
         private const val KEY_SHOW_RATINGS_CARDS = "show_ratings_cards"
+        private const val KEY_DYNAMIC_ACCENT = "dynamic_accent"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_DEFAULT_SEARCH_SOURCE = "default_search_source"
         private const val KEY_ELEMENTUM_ENABLED = "elementum_enabled"

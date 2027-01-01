@@ -182,6 +182,15 @@ fun SettingsScreen(
                         preferences.updatePlayerSettings(showRatingsOnCards = false)
                     }
                 }
+                Text(if (s.isEnglish) "Dynamic accent color from poster" else "Color de acento según el póster", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MobileChip(if (s.isEnglish) "Gold (default)" else "Dorado", !session.dynamicAccent) {
+                        preferences.updatePlayerSettings(dynamicAccent = false)
+                    }
+                    MobileChip(if (s.isEnglish) "Adaptive" else "Adaptativo", session.dynamicAccent) {
+                        preferences.updatePlayerSettings(dynamicAccent = true)
+                    }
+                }
             }
         }
 

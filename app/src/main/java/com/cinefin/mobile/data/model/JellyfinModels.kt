@@ -98,6 +98,7 @@ data class BaseItemDto(
     @SerialName("ProviderIds") val providerIds: Map<String, String> = emptyMap(),
     @SerialName("RemoteTrailers") val remoteTrailers: List<MediaUrl> = emptyList(),
     @SerialName("Chapters") val chapters: List<ChapterInfo> = emptyList(),
+    @SerialName("Trickplay") val trickplay: Map<String, Map<String, TrickplayInfo>> = emptyMap(),
     @SerialName("Container") val container: String? = null,
     @SerialName("IsFolder") val isFolder: Boolean? = null
 ) {
@@ -335,6 +336,17 @@ data class MediaStream(
                 if (isForced) "Forzado" else null
             ).joinToString(" · ").ifBlank { "Pista $index" }
 }
+
+@Serializable
+data class TrickplayInfo(
+    @SerialName("Width") val width: Int = 320,
+    @SerialName("Height") val height: Int = 180,
+    @SerialName("TileWidth") val tileWidth: Int = 10,
+    @SerialName("TileHeight") val tileHeight: Int = 10,
+    @SerialName("ThumbnailCount") val thumbnailCount: Int = 0,
+    @SerialName("Interval") val interval: Long = 10000L,
+    @SerialName("Bandwidth") val bandwidth: Long = 0L
+)
 
 @Serializable
 data class PlaybackInfoRequest(

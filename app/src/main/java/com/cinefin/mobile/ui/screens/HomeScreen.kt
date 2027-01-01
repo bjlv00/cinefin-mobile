@@ -183,6 +183,17 @@ fun HomeScreen(
                 }
             }
 
+            if (home.recommendedItems.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(18.dp))
+                    SectionHeader(
+                        if (s.isEnglish) "Recommended for you today" else "Recomendado para ti hoy",
+                        if (s.isEnglish) "FOR YOU · DAILY PICKS" else "PARA TI · HOY"
+                    )
+                    PosterRow(home.recommendedItems, repository, showRatings, onOpenItem)
+                }
+            }
+
             if (home.hiddenGems.isNotEmpty()) {
                 item {
                     Spacer(Modifier.height(18.dp))

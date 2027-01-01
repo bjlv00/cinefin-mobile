@@ -48,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -116,6 +117,8 @@ fun DetailScreen(
 
     var item by remember(itemId) { mutableStateOf<BaseItemDto?>(null) }
     var similar by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
+    var specialFeatures by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
+    var dynamicAccentColor by remember(itemId) { mutableStateOf<Color?>(null) }
     var moreByDir by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
     var collections by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
     var seasons by remember(itemId) { mutableStateOf<List<BaseItemDto>>(emptyList()) }
@@ -194,6 +197,7 @@ fun DetailScreen(
 
         // Load secondary rows asynchronously without blocking header/episodes
         launch { similar = repository.getSimilarItems(itemId).getOrDefault(emptyList()) }
+        launch { specialFeatures = repository.getSpecialFeatures(itemId).getOrDefault(emptyList()) }
         launch { collections = repository.getCollectionsForItem(itemId).getOrDefault(emptyList()) }
         val dirId = detail.directors.firstOrNull()?.id
         if (dirId != null) {
@@ -233,6 +237,36 @@ fun DetailScreen(
     }
     val bg = repository.backdropImageUrl(dto, maxWidth = 1280)
     val poster = repository.primaryImageUrl(dto, maxWidth = 420)
+    val sessionState by repository.prefs.state.collectAsState()
+    LaunchedEffect(poster, bg, sessionState.dynamicAccent) {
+        if (!sessionState.dynamicAccent) { dynamicAccentColor = null; return@LaunchedEffect }
+        val srcUrl = poster ?: bg ?: return@LaunchedEffect
+        val sampled = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val loader = coil.ImageLoader(ctx)
+                val req = ImageRequest.Builder(ctx).data(srcUrl).size(48, 48).allowHardware(false).build()
+                val bmp = (loader.execute(req).drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                    ?: return@runCatching null
+                var rSum = 0.0; var gSum = 0.0; var bSum = 0.0; var wSum = 0.0
+                for (y in 0 until bmp.height step 2) {
+                    for (x in 0 until bmp.width step 2) {
+                        val px = bmp.getPixel(x, y)
+                        val r = android.graphics.Color.red(px)
+                        val g = android.graphics.Color.green(px)
+                        val b = android.graphics.Color.blue(px)
+                        val mx = maxOf(r, g, b); val mn = minOf(r, g, b)
+                        val sat = if (mx > 0) (mx - mn).toDouble() / mx else 0.0
+                        val lum = (r + g + b) / 3.0
+                        val w = if (lum in 28.0..235.0) (0.4 + sat * 2.5) else 0.05
+                        rSum += r * w; gSum += g * w; bSum += b * w; wSum += w
+                    }
+                }
+                if (wSum > 0) Color((rSum / wSum).toInt().coerceIn(0, 255), (gSum / wSum).toInt().coerceIn(0, 255), (bSum / wSum).toInt().coerceIn(0, 255))
+                else null
+            }.getOrNull()
+        }
+        dynamicAccentColor = sampled
+    }
     val rtScore = dto.criticRating?.roundToInt()
     val targetPlayItem = if (dto.type == "Series") (allEpisodes.firstOrNull { it.userData?.played != true } ?: allEpisodes.firstOrNull() ?: dto) else dto
 
@@ -253,6 +287,19 @@ fun DetailScreen(
                         )
                     } else {
                         Spacer(Modifier.fillMaxWidth().height(120.dp))
+                    }
+                    dynamicAccentColor?.let { tint ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(300.dp)
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(tint.copy(alpha = 0.30f), Color.Transparent),
+                                        radius = 600f
+                                    )
+                                )
+                        )
                     }
                     Box(
                         modifier = Modifier.fillMaxWidth().height(290.dp).background(
@@ -697,6 +744,30 @@ fun DetailScreen(
                                     onClick = { onPlay(ep, null, false, false) }
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Extras & SpecialFeatures (Criterion-style bonus content)
+            if (specialFeatures.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(18.dp))
+                    SectionHeader(
+                        title = if (s.isEnglish) "Extras & special features" else "Extras y contenido adicional",
+                        eyebrow = "${specialFeatures.size} EXTRAS"
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(specialFeatures, key = { "sf_${it.id}" }) { extra ->
+                            LandscapeCard(
+                                item = extra,
+                                repository = repository,
+                                subtitle = extra.formattedRuntime ?: "Extra",
+                                onClick = { onPlay(extra, null, false, false) }
+                            )
                         }
                     }
                 }
