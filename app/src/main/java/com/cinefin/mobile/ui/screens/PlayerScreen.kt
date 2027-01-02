@@ -789,14 +789,40 @@ fun MobilePlayerScreen(
                         fontSize = 11.sp,
                         color = CinefinColors.AccentFocus
                     )
-                    // #12 Clickable director & cast chips on pause
+                    // #12 Clickable director & cast chips on pause + #6 "Seen in" hint
                     val pausePeople = remember(item.id) {
                         (item.directors.take(1) + item.people.filter { it.type == "Actor" }.take(4))
                     }
+                    var seenByPerson by remember(item.id) { mutableStateOf<Map<String, BaseItemDto>>(emptyMap()) }
+                    LaunchedEffect(item.id) {
+                        if (pausePeople.isNotEmpty()) {
+                            val ids = pausePeople.mapNotNull { it.id.takeIf { id -> id.isNotBlank() } }.toSet()
+                            val lib = repository.getLibraryMoviesForInsights().getOrDefault(emptyList())
+                            val map = HashMap<String, BaseItemDto>()
+                            lib.forEach { m ->
+                                if (!m.isPlayed || m.id == item.id) return@forEach
+                                m.people.forEach { p ->
+                                    if (p.id in ids && !map.containsKey(p.id)) map[p.id] = m
+                                }
+                            }
+                            seenByPerson = map
+                        }
+                    }
                     if (pausePeople.isNotEmpty()) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             pausePeople.forEach { p ->
-                                MobileChip(p.name, false) { onOpenPerson(p.id, p.name) }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    MobileChip(p.name, false) { onOpenPerson(p.id, p.name) }
+                                    seenByPerson[p.id]?.let { seen ->
+                                        Text(
+                                            text = "${if (s.isEnglish) "Also:" else "También:"} ${seen.name}${seen.productionYear?.let { " ($it)" } ?: ""}",
+                                            fontSize = 9.sp,
+                                            color = CinefinColors.AccentFocus,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

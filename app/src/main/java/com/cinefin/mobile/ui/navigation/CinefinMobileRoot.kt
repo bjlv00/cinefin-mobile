@@ -75,6 +75,10 @@ private sealed interface MobileRoute {
     data object Search : MobileRoute
     data object History : MobileRoute
     data object YearSummary : MobileRoute
+    data object SixDegrees : MobileRoute
+    data object CinemaAtlas : MobileRoute
+    data object CinephileDna : MobileRoute
+    data object FilmHistory : MobileRoute
     data object Settings : MobileRoute
     data class Detail(val itemId: String) : MobileRoute
     data class Person(val id: String, val name: String) : MobileRoute
@@ -116,6 +120,7 @@ fun CinefinMobileRoot(
             prevAccountKey.value = accountKey
             com.cinefin.mobile.ui.screens.MobileCatalogCache.clear()
             com.cinefin.mobile.ui.screens.MobileSearchCache.clear()
+            repository.clearInsightsCache()
             com.cinefin.mobile.ui.screens.MobileSyncPlayState.activeGroup.value = null
             com.cinefin.mobile.ui.screens.MobileSyncPlayState.disconnectSocket()
         }
@@ -255,6 +260,10 @@ fun CinefinMobileRoot(
                             is MobileRoute.Search -> "search"
                             is MobileRoute.History -> "history"
                             is MobileRoute.YearSummary -> "year_summary"
+                            is MobileRoute.SixDegrees -> "six_degrees"
+                            is MobileRoute.CinemaAtlas -> "cinema_atlas"
+                            is MobileRoute.CinephileDna -> "cinephile_dna"
+                            is MobileRoute.FilmHistory -> "film_history"
                             is MobileRoute.Settings -> "settings"
                             is MobileRoute.Detail -> "detail_${current.itemId}"
                             is MobileRoute.Person -> "person_${current.id}"
@@ -280,6 +289,10 @@ fun CinefinMobileRoot(
                                     is MobileRoute.Search -> "search"
                                     is MobileRoute.History -> "history"
                                     is MobileRoute.YearSummary -> "year_summary"
+                                    is MobileRoute.SixDegrees -> "six_degrees"
+                                    is MobileRoute.CinemaAtlas -> "cinema_atlas"
+                                    is MobileRoute.CinephileDna -> "cinephile_dna"
+                                    is MobileRoute.FilmHistory -> "film_history"
                                     is MobileRoute.Settings -> "settings"
                                     is MobileRoute.Detail -> "detail_${r.itemId}"
                                     is MobileRoute.Person -> "person_${r.id}"
@@ -304,7 +317,15 @@ fun CinefinMobileRoot(
                             onOpenCollections = { navigate(MobileRoute.Collections, clearToRoot = true) },
                             onOpenCatalog = { navigate(MobileRoute.Catalog, clearToRoot = true) },
                             onOpenRandomPicker = { showRandomPicker = true },
-                            onToggleWatchlist = { preferences.toggleWatchlist(it) }
+                            onToggleWatchlist = { preferences.toggleWatchlist(it) },
+                            onOpenExplorer = { dest ->
+                                when (dest) {
+                                    "sixdegrees" -> navigate(MobileRoute.SixDegrees)
+                                    "atlas" -> navigate(MobileRoute.CinemaAtlas)
+                                    "dna" -> navigate(MobileRoute.CinephileDna)
+                                    "historytimeline" -> navigate(MobileRoute.FilmHistory)
+                                }
+                            }
                         )
                         is MobileRoute.Collections -> CollectionsScreen(
                             repository = repository,
@@ -352,6 +373,35 @@ fun CinefinMobileRoot(
                             onBack = ::popBack,
                             onGoHome = { navigate(MobileRoute.Home, clearToRoot = true) },
                             onOpenPerson = { id, name -> navigate(MobileRoute.Person(id, name)) }
+                        )
+                        is MobileRoute.SixDegrees -> com.cinefin.mobile.ui.screens.MobileSixDegreesScreen(
+                            repository = repository,
+                            showRatings = session.showRatingsOnCards,
+                            onBack = ::popBack,
+                            onGoHome = { navigate(MobileRoute.Home, clearToRoot = true) },
+                            onOpenItem = { navigate(MobileRoute.Detail(it.id)) },
+                            onOpenPerson = { id, name -> navigate(MobileRoute.Person(id, name)) }
+                        )
+                        is MobileRoute.CinemaAtlas -> com.cinefin.mobile.ui.screens.MobileAtlasScreen(
+                            repository = repository,
+                            showRatings = session.showRatingsOnCards,
+                            onBack = ::popBack,
+                            onGoHome = { navigate(MobileRoute.Home, clearToRoot = true) },
+                            onOpenItem = { navigate(MobileRoute.Detail(it.id)) }
+                        )
+                        is MobileRoute.CinephileDna -> com.cinefin.mobile.ui.screens.MobileDnaScreen(
+                            repository = repository,
+                            onBack = ::popBack,
+                            onGoHome = { navigate(MobileRoute.Home, clearToRoot = true) },
+                            onOpenSummary = { navigate(MobileRoute.YearSummary) },
+                            onOpenPerson = { id, name -> navigate(MobileRoute.Person(id, name)) }
+                        )
+                        is MobileRoute.FilmHistory -> com.cinefin.mobile.ui.screens.MobileFilmHistoryScreen(
+                            repository = repository,
+                            showRatings = session.showRatingsOnCards,
+                            onBack = ::popBack,
+                            onGoHome = { navigate(MobileRoute.Home, clearToRoot = true) },
+                            onOpenItem = { navigate(MobileRoute.Detail(it.id)) }
                         )
                         is MobileRoute.Settings -> SettingsScreen(
                             session = session,

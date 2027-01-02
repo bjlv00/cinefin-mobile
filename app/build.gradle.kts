@@ -13,8 +13,8 @@ android {
         applicationId = "com.cinefin.mobile"
         minSdk = 24
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.7.0"
+        versionCode = 19
+        versionName = "1.8.0"
 
         resourceConfigurations += listOf("es", "en")
 

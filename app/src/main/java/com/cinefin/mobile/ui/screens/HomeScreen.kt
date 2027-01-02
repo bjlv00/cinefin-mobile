@@ -81,7 +81,8 @@ fun HomeScreen(
     onOpenCollections: () -> Unit,
     onOpenCatalog: () -> Unit,
     onOpenRandomPicker: () -> Unit,
-    onToggleWatchlist: (String) -> Unit = {}
+    onToggleWatchlist: (String) -> Unit = {},
+    onOpenExplorer: (String) -> Unit = {}
 ) {
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
@@ -256,6 +257,23 @@ fun HomeScreen(
                     onOpenCollection(col.id, col.name)
                 }
                 PosterRow(colItems, repository, showRatings, onOpenItem)
+            }
+
+            item {
+                Spacer(Modifier.height(18.dp))
+                SectionHeader(
+                    if (s.isEnglish) "Discover your library" else "Descubre tu filmoteca",
+                    if (s.isEnglish) "CINEPHILE EXPLORER" else "EXPLORADOR CINÉFILO"
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item { CinefinButton(text = if (s.isEnglish) "Six degrees" else "Seis grados", onClick = { onOpenExplorer("sixdegrees") }) }
+                    item { CinefinButton(text = if (s.isEnglish) "Cinema Atlas" else "Atlas cinéfilo", onClick = { onOpenExplorer("atlas") }) }
+                    item { CinefinButton(text = if (s.isEnglish) "Cinephile DNA" else "ADN cinéfilo", onClick = { onOpenExplorer("dna") }) }
+                    item { CinefinButton(text = if (s.isEnglish) "Film History" else "Historia del cine", onClick = { onOpenExplorer("historytimeline") }) }
+                }
             }
 
             if (home.latestSeries.isNotEmpty()) {
