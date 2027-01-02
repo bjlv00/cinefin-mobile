@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,8 +32,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +61,7 @@ import com.cinefin.mobile.ui.components.SectionHeader
 import com.cinefin.mobile.ui.i18n.LocalStrings
 import com.cinefin.mobile.ui.theme.CinefinColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 import kotlin.math.sqrt
@@ -98,6 +101,45 @@ private fun MobileExplorerTopBar(title: String, eyebrow: String, onBack: () -> U
 }
 
 @Composable
+private fun MobileExplorerErrorView(
+    title: String,
+    message: String,
+    onBack: () -> Unit,
+    onGoHome: () -> Unit,
+    onRetry: () -> Unit
+) {
+    val s = LocalStrings.current
+    Column(
+        modifier = Modifier.fillMaxSize().background(CinefinColors.Background).statusBarsPadding().padding(vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        MobileExplorerTopBar(
+            title = title,
+            eyebrow = if (s.isEnglish) "LOAD ERROR" else "ERROR AL CARGAR",
+            onBack = onBack,
+            onGoHome = onGoHome
+        )
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .fillMaxWidth()
+                .background(CinefinColors.Surface, RoundedCornerShape(12.dp))
+                .border(1.dp, CinefinColors.Border, RoundedCornerShape(12.dp))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(message, style = MaterialTheme.typography.bodyMedium, color = CinefinColors.TextSecondary)
+            CinefinButton(
+                text = if (s.isEnglish) "Retry" else "Reintentar",
+                icon = Icons.Rounded.Refresh,
+                primary = true,
+                onClick = onRetry
+            )
+        }
+    }
+}
+
+@Composable
 fun MobileSixDegreesScreen(
     repository: JellyfinRepository,
     showRatings: Boolean,
@@ -107,7 +149,13 @@ fun MobileSixDegreesScreen(
     onOpenPerson: (String, String) -> Unit
 ) {
     val s = LocalStrings.current
+    val scope = rememberCoroutineScope()
+    var reloadKey by remember { mutableIntStateOf(0) }
+    var progressText by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
     var movies by remember { mutableStateOf<List<BaseItemDto>?>(null) }
+    var connectedMovies by remember { mutableStateOf<List<BaseItemDto>>(emptyList()) }
+    var peopleMissing by remember { mutableStateOf(false) }
     var movieA by remember { mutableStateOf<BaseItemDto?>(null) }
     var movieB by remember { mutableStateOf<BaseItemDto?>(null) }
     var path by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -139,36 +187,93 @@ fun MobileSixDegreesScreen(
         return emptyList()
     }
 
-    LaunchedEffect(Unit) {
-        val loaded = repository.getLibraryMoviesForInsights().getOrDefault(emptyList())
-        val (mm, pm, gr) = withContext(Dispatchers.Default) {
-            val mMap = loaded.associateBy { it.id }
-            val pMap = HashMap<String, BaseItemPerson>()
-            val g = HashMap<String, MutableList<String>>()
-            loaded.forEach { m ->
-                val mk = "m:${m.id}"
-                m.people.take(14).forEach { p ->
-                    if (p.id.isNotBlank() && p.name.isNotBlank()) {
-                        val pk = "p:${p.id}"
-                        pMap.putIfAbsent(p.id, p)
-                        g.getOrPut(mk) { mutableListOf() }.add(pk)
-                        g.getOrPut(pk) { mutableListOf() }.add(mk)
-                    }
-                }
+    fun pickConnectedPair(pool: List<BaseItemDto>, graph: Map<String, List<String>>): Triple<BaseItemDto, BaseItemDto, List<String>>? {
+        if (pool.size < 2) return null
+        var bestA = pool.first(); var bestB = pool[1]; var bestPath = emptyList<String>()
+        for (attempt in 0 until 30) {
+            val a = pool.random()
+            val b = pool.filter { it.id != a.id }.random()
+            if (attempt == 0) { bestA = a; bestB = b }
+            val p = solve(a, b, graph)
+            if (p.isNotEmpty()) {
+                val deg = (p.size - 1) / 2
+                bestA = a; bestB = b; bestPath = p
+                if (deg in 2..5) break
             }
-            Triple(mMap, pMap, g)
         }
-        movies = loaded; movieMap = mm; personMap = pm; adj = gr
-        if (loaded.size >= 2) {
-            val a = loaded.random()
-            val b = loaded.filter { it.id != a.id }.random()
-            movieA = a; movieB = b
-            path = withContext(Dispatchers.Default) { solve(a, b, gr) }
+        return Triple(bestA, bestB, bestPath)
+    }
+
+    LaunchedEffect(reloadKey) {
+        errorMsg = null
+        movies = null
+        progressText = ""
+        repository.getLibraryMoviesForInsights { done, total ->
+            progressText = "$done${if (total > done) " / $total" else ""}"
+        }.onFailure { err ->
+            errorMsg = err.message ?: (if (s.isEnglish) "Could not load library." else "No se pudo cargar la biblioteca.")
+        }.onSuccess { loaded ->
+            peopleMissing = repository.insightsPeopleMissing
+            val data = withContext(Dispatchers.Default) {
+                val mMap = loaded.associateBy { it.id }
+                val pMap = HashMap<String, BaseItemPerson>()
+                val g = HashMap<String, MutableList<String>>()
+                val withPeople = ArrayList<BaseItemDto>()
+                loaded.forEach { m ->
+                    val mk = "m:${m.id}"
+                    var hasAny = false
+                    m.people.take(14).forEach { p ->
+                        if (p.id.isNotBlank() && p.name.isNotBlank()) {
+                            val pk = "p:${p.id}"
+                            pMap.putIfAbsent(p.id, p)
+                            g.getOrPut(mk) { mutableListOf() }.add(pk)
+                            g.getOrPut(pk) { mutableListOf() }.add(mk)
+                            hasAny = true
+                        }
+                    }
+                    if (hasAny) withPeople.add(m)
+                }
+                listOf(mMap, pMap, g, withPeople)
+            }
+            @Suppress("UNCHECKED_CAST") val mm = data[0] as Map<String, BaseItemDto>
+            @Suppress("UNCHECKED_CAST") val pm = data[1] as Map<String, BaseItemPerson>
+            @Suppress("UNCHECKED_CAST") val gr = data[2] as Map<String, List<String>>
+            @Suppress("UNCHECKED_CAST") val conn = data[3] as List<BaseItemDto>
+
+            movies = loaded; connectedMovies = conn; movieMap = mm; personMap = pm; adj = gr
+            if (conn.size >= 2) {
+                val pick = withContext(Dispatchers.Default) { pickConnectedPair(conn, gr) }
+                if (pick != null) { movieA = pick.first; movieB = pick.second; path = pick.third }
+            }
         }
     }
 
+    val title = if (s.isEnglish) "Six degrees of cinema" else "Seis grados de cine"
+    val err = errorMsg
+    if (err != null) {
+        MobileExplorerErrorView(title, err, onBack, onGoHome) { repository.clearInsightsCache(); reloadKey++ }
+        return
+    }
     val list = movies
-    if (list == null) { LoadingView(if (s.isEnglish) "Indexing library…" else "Indexando filmoteca…"); return }
+    if (list == null) {
+        val base = if (s.isEnglish) "Indexing library…" else "Indexando filmoteca…"
+        LoadingView(if (progressText.isNotEmpty()) "$base ($progressText)" else base)
+        return
+    }
+    if (connectedMovies.size < 2) {
+        MobileExplorerErrorView(
+            title,
+            if (peopleMissing) {
+                if (s.isEnglish) "Your Jellyfin server could not return cast/director metadata for the full library."
+                else "Tu servidor Jellyfin no pudo devolver los datos de reparto y dirección de toda la biblioteca."
+            } else {
+                if (s.isEnglish) "Not enough movies with cast/director metadata were found to build the graph."
+                else "No hay suficientes películas con datos de reparto y dirección para construir el grafo."
+            },
+            onBack, onGoHome
+        ) { repository.clearInsightsCache(); reloadKey++ }
+        return
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(CinefinColors.Background).statusBarsPadding(),
@@ -177,8 +282,8 @@ fun MobileSixDegreesScreen(
     ) {
         item {
             MobileExplorerTopBar(
-                title = if (s.isEnglish) "Six degrees of cinema" else "Seis grados de cine",
-                eyebrow = "${list.size} ${if (s.isEnglish) "FILMS" else "PELÍCULAS"}",
+                title = title,
+                eyebrow = "${connectedMovies.size} ${if (s.isEnglish) "FILMS" else "PELÍCULAS"}",
                 onBack = onBack,
                 onGoHome = onGoHome
             )
@@ -190,11 +295,9 @@ fun MobileSixDegreesScreen(
                     icon = Icons.Rounded.Casino,
                     primary = true,
                     onClick = {
-                        if (list.size >= 2) {
-                            val a = list.random()
-                            val b = list.filter { it.id != a.id }.random()
-                            movieA = a; movieB = b
-                            path = solve(a, b, adj)
+                        scope.launch {
+                            val pick = withContext(Dispatchers.Default) { pickConnectedPair(connectedMovies, adj) }
+                            if (pick != null) { movieA = pick.first; movieB = pick.second; path = pick.third }
                         }
                     }
                 )
@@ -269,26 +372,47 @@ fun MobileAtlasScreen(
     onOpenItem: (BaseItemDto) -> Unit
 ) {
     val s = LocalStrings.current
+    var reloadKey by remember { mutableIntStateOf(0) }
+    var progressText by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
     var countries by remember { mutableStateOf<List<MobileAtlasStat>?>(null) }
     var filterMode by remember { mutableStateOf("all") }
     var selectedCountry by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        val loaded = repository.getLibraryMoviesForInsights().getOrDefault(emptyList())
-        countries = withContext(Dispatchers.Default) {
-            val map = HashMap<String, MutableList<BaseItemDto>>()
-            loaded.forEach { m ->
-                m.normalizedCountries.toSet().forEach { c ->
-                    if (c.isNotBlank()) map.getOrPut(c) { mutableListOf() }.add(m)
+    LaunchedEffect(reloadKey) {
+        errorMsg = null
+        countries = null
+        progressText = ""
+        repository.getLibraryMoviesForInsights { done, total ->
+            progressText = "$done${if (total > done) " / $total" else ""}"
+        }.onFailure { err ->
+            errorMsg = err.message ?: (if (s.isEnglish) "Could not load library." else "No se pudo cargar la biblioteca.")
+        }.onSuccess { loaded ->
+            countries = withContext(Dispatchers.Default) {
+                val map = HashMap<String, MutableList<BaseItemDto>>()
+                loaded.forEach { m ->
+                    m.normalizedCountries.toSet().forEach { c ->
+                        if (c.isNotBlank()) map.getOrPut(c) { mutableListOf() }.add(m)
+                    }
                 }
+                map.entries.map { (name, items) ->
+                    MobileAtlasStat(name, items.size, items.count { it.isPlayed }, items.sortedByDescending { it.communityRating ?: 0f })
+                }.sortedByDescending { it.total }
             }
-            map.entries.map { (name, items) ->
-                MobileAtlasStat(name, items.size, items.count { it.isPlayed }, items.sortedByDescending { it.communityRating ?: 0f })
-            }.sortedByDescending { it.total }
         }
     }
+    val title = if (s.isEnglish) "Cinema Atlas" else "Atlas cinéfilo"
+    val err = errorMsg
+    if (err != null) {
+        MobileExplorerErrorView(title, err, onBack, onGoHome) { repository.clearInsightsCache(); reloadKey++ }
+        return
+    }
     val all = countries
-    if (all == null) { LoadingView(if (s.isEnglish) "Drawing atlas…" else "Trazando atlas…"); return }
+    if (all == null) {
+        val base = if (s.isEnglish) "Drawing atlas…" else "Trazando atlas…"
+        LoadingView(if (progressText.isNotEmpty()) "$base ($progressText)" else base)
+        return
+    }
     val visited = all.count { it.watched > 0 }
     val shown = when (filterMode) {
         "visited" -> all.filter { it.watched > 0 }
@@ -304,7 +428,7 @@ fun MobileAtlasScreen(
     ) {
         item {
             MobileExplorerTopBar(
-                title = if (s.isEnglish) "Cinema Atlas" else "Atlas cinéfilo",
+                title = title,
                 eyebrow = "✦ $visited / ${all.size} ${if (s.isEnglish) "VISITED" else "VISITADOS"}",
                 onBack = onBack,
                 onGoHome = onGoHome
@@ -351,10 +475,23 @@ fun MobileAtlasScreen(
             }
         }
         item {
-            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                shown.forEach { c ->
-                    MobileChip("${c.name} ${c.watched}/${c.total}", selectedCountry == c.name) {
-                        selectedCountry = if (selectedCountry == c.name) null else c.name
+            if (shown.isEmpty()) {
+                Text(
+                    if (all.isEmpty()) {
+                        if (s.isEnglish) "No production countries were found in your movie metadata."
+                        else "No se encontraron países de producción en los metadatos de tus películas."
+                    } else {
+                        if (s.isEnglish) "No countries match this filter." else "Ningún país coincide con este filtro."
+                    },
+                    color = CinefinColors.TextSecondary,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            } else {
+                FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    shown.forEach { c ->
+                        MobileChip("${c.name} ${c.watched}/${c.total}", selectedCountry == c.name) {
+                            selectedCountry = if (selectedCountry == c.name) null else c.name
+                        }
                     }
                 }
             }
@@ -382,9 +519,36 @@ fun MobileDnaScreen(
     onOpenPerson: (String, String) -> Unit
 ) {
     val s = LocalStrings.current
+    var reloadKey by remember { mutableIntStateOf(0) }
+    var progressText by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
     var loaded by remember { mutableStateOf<List<BaseItemDto>?>(null) }
-    LaunchedEffect(Unit) { loaded = repository.getLibraryMoviesForInsights().getOrDefault(emptyList()) }
-    val movies = loaded ?: run { LoadingView(if (s.isEnglish) "Analyzing DNA…" else "Analizando ADN…"); return }
+    var peopleMissing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(reloadKey) {
+        errorMsg = null
+        loaded = null
+        progressText = ""
+        repository.getLibraryMoviesForInsights { done, total ->
+            progressText = "$done${if (total > done) " / $total" else ""}"
+        }.onFailure { err ->
+            errorMsg = err.message ?: (if (s.isEnglish) "Could not load library." else "No se pudo cargar la biblioteca.")
+        }.onSuccess {
+            peopleMissing = repository.insightsPeopleMissing
+            loaded = it
+        }
+    }
+    val title = if (s.isEnglish) "Your Cinephile DNA" else "Tu ADN cinéfilo"
+    val err = errorMsg
+    if (err != null) {
+        MobileExplorerErrorView(title, err, onBack, onGoHome) { repository.clearInsightsCache(); reloadKey++ }
+        return
+    }
+    val movies = loaded ?: run {
+        val base = if (s.isEnglish) "Analyzing DNA…" else "Analizando ADN…"
+        LoadingView(if (progressText.isNotEmpty()) "$base ($progressText)" else base)
+        return
+    }
     val played = remember(movies) { movies.filter { it.isPlayed } }
     val totalHours = remember(played) { (played.sumOf { it.runTimeTicks ?: 0L } / 36_000_000_000L).toInt() }
     val avgRating = remember(played) {
@@ -419,7 +583,7 @@ fun MobileDnaScreen(
     ) {
         item {
             MobileExplorerTopBar(
-                title = if (s.isEnglish) "Your Cinephile DNA" else "Tu ADN cinéfilo",
+                title = title,
                 eyebrow = "${played.size} / ${movies.size} ${if (s.isEnglish) "WATCHED" else "VISTAS"}",
                 onBack = onBack,
                 onGoHome = onGoHome
@@ -435,13 +599,17 @@ fun MobileDnaScreen(
         item {
             Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().background(CinefinColors.Surface, RoundedCornerShape(12.dp)).border(1.dp, CinefinColors.Border, RoundedCornerShape(12.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 EyebrowText(if (s.isEnglish) "FAVORITE DECADES" else "DÉCADAS FAVORITAS")
-                decades.forEach { (dec, cnt) ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(dec, fontSize = 12.sp, modifier = Modifier.width(48.dp))
-                        Box(Modifier.weight(1f).height(7.dp).background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(99.dp))) {
-                            Box(Modifier.fillMaxWidth(cnt.toFloat() / maxDec).height(7.dp).background(CinefinColors.AccentFocus, RoundedCornerShape(99.dp)))
+                if (decades.isEmpty()) {
+                    Text(if (s.isEnglish) "No watched movies yet." else "Aún sin películas vistas.", color = CinefinColors.TextSecondary)
+                } else {
+                    decades.forEach { (dec, cnt) ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(dec, fontSize = 12.sp, modifier = Modifier.width(48.dp))
+                            Box(Modifier.weight(1f).height(7.dp).background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(99.dp))) {
+                                Box(Modifier.fillMaxWidth((cnt.toFloat() / maxDec).coerceIn(0f, 1f)).height(7.dp).background(CinefinColors.AccentFocus, RoundedCornerShape(99.dp)))
+                            }
+                            Text("$cnt", fontSize = 12.sp, color = CinefinColors.Accent)
                         }
-                        Text("$cnt", fontSize = 12.sp, color = CinefinColors.Accent)
                     }
                 }
             }
@@ -449,9 +617,19 @@ fun MobileDnaScreen(
         item {
             Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().background(CinefinColors.Surface, RoundedCornerShape(12.dp)).border(1.dp, CinefinColors.Border, RoundedCornerShape(12.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 EyebrowText(if (s.isEnglish) "BLIND SPOTS · 4+ FILMS, 0 WATCHED" else "DEUDAS PENDIENTES · 4+ PELÍCULAS, 0 VISTAS")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    blindSpots.forEach { (dir, counts) ->
-                        MobileChip("${dir.second} (${counts.first})", false) { onOpenPerson(dir.first, dir.second) }
+                if (peopleMissing) {
+                    Text(
+                        if (s.isEnglish) "Cast and director metadata were unavailable on this server response."
+                        else "Los datos de dirección y reparto no estuvieron disponibles en la respuesta del servidor.",
+                        color = CinefinColors.TextSecondary
+                    )
+                } else if (blindSpots.isEmpty()) {
+                    Text(if (s.isEnglish) "No big blind spots yet!" else "¡No tienes grandes directores sin estrenar!", color = CinefinColors.TextSecondary)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        blindSpots.forEach { (dir, counts) ->
+                            MobileChip("${dir.second} (${counts.first})", false) { onOpenPerson(dir.first, dir.second) }
+                        }
                     }
                 }
             }
@@ -475,9 +653,34 @@ fun MobileFilmHistoryScreen(
     onOpenItem: (BaseItemDto) -> Unit
 ) {
     val s = LocalStrings.current
+    var reloadKey by remember { mutableIntStateOf(0) }
+    var progressText by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
     var loaded by remember { mutableStateOf<List<BaseItemDto>?>(null) }
-    LaunchedEffect(Unit) { loaded = repository.getLibraryMoviesForInsights().getOrDefault(emptyList()) }
-    val movies = loaded ?: run { LoadingView(if (s.isEnglish) "Building timeline…" else "Preparando línea temporal…"); return }
+
+    LaunchedEffect(reloadKey) {
+        errorMsg = null
+        loaded = null
+        progressText = ""
+        repository.getLibraryMoviesForInsights { done, total ->
+            progressText = "$done${if (total > done) " / $total" else ""}"
+        }.onFailure { err ->
+            errorMsg = err.message ?: (if (s.isEnglish) "Could not load library." else "No se pudo cargar la biblioteca.")
+        }.onSuccess {
+            loaded = it
+        }
+    }
+    val title = if (s.isEnglish) "History of cinema" else "Historia del cine"
+    val err = errorMsg
+    if (err != null) {
+        MobileExplorerErrorView(title, err, onBack, onGoHome) { repository.clearInsightsCache(); reloadKey++ }
+        return
+    }
+    val movies = loaded ?: run {
+        val base = if (s.isEnglish) "Building timeline…" else "Preparando línea temporal…"
+        LoadingView(if (progressText.isNotEmpty()) "$base ($progressText)" else base)
+        return
+    }
     val eras = remember(s.isEnglish) {
         listOf(
             MobileEra("1895–1929", 1895, 1929, if (s.isEnglish) "Origins & Silent Era" else "Orígenes y Cine Mudo", if (s.isEnglish) "Visual grammar before sound" else "La gramática pura de la imagen"),
@@ -497,30 +700,40 @@ fun MobileFilmHistoryScreen(
     ) {
         item {
             MobileExplorerTopBar(
-                title = if (s.isEnglish) "History of cinema" else "Historia del cine",
-                eyebrow = "1895 → ${Calendar.getInstance().get(Calendar.YEAR)}",
+                title = title,
+                eyebrow = "1895 → ${Calendar.getInstance().get(Calendar.YEAR)} · ${movies.size} ${if (s.isEnglish) "FILMS" else "PELÍCULAS"}",
                 onBack = onBack,
                 onGoHome = onGoHome
             )
         }
-        items(eras, key = { it.years }) { era ->
-            val list = remember(movies, era) { movies.filter { (it.productionYear ?: 0) in era.min..era.max } }
-            val watched = list.count { it.isPlayed }
-            val top = remember(list) { list.sortedByDescending { it.communityRating ?: 0f }.take(10) }
-            val pct = if (list.isEmpty()) 0f else watched.toFloat() / list.size
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    EyebrowText("${era.years} · $watched/${list.size} (${(pct * 100).toInt()}%)")
-                    Text(era.title, style = MaterialTheme.typography.titleMedium, color = CinefinColors.TextPrimary)
-                    Text(era.subtitle, fontSize = 12.sp, color = CinefinColors.TextSecondary)
-                    Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(99.dp))) {
-                        Box(Modifier.fillMaxWidth(pct).height(4.dp).background(CinefinColors.AccentFocus, RoundedCornerShape(99.dp)))
+        if (movies.isEmpty()) {
+            item {
+                Text(
+                    if (s.isEnglish) "No movies found in your library." else "No se encontraron películas en tu biblioteca.",
+                    color = CinefinColors.TextSecondary,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+        } else {
+            items(eras, key = { it.years }) { era ->
+                val list = remember(movies, era) { movies.filter { (it.productionYear ?: 0) in era.min..era.max } }
+                val watched = list.count { it.isPlayed }
+                val top = remember(list) { list.sortedByDescending { it.communityRating ?: 0f }.take(10) }
+                val pct = (if (list.isEmpty()) 0f else watched.toFloat() / list.size).coerceIn(0f, 1f)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        EyebrowText("${era.years} · $watched/${list.size} (${(pct * 100).toInt()}%)")
+                        Text(era.title, style = MaterialTheme.typography.titleMedium, color = CinefinColors.TextPrimary)
+                        Text(era.subtitle, fontSize = 12.sp, color = CinefinColors.TextSecondary)
+                        Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(99.dp))) {
+                            Box(Modifier.fillMaxWidth(pct).height(4.dp).background(CinefinColors.AccentFocus, RoundedCornerShape(99.dp)))
+                        }
                     }
-                }
-                if (top.isNotEmpty()) {
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(top, key = { "${era.years}_${it.id}" }) { m ->
-                            PosterCard(m, repository, showRatings = showRatings, onClick = { onOpenItem(m) })
+                    if (top.isNotEmpty()) {
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(top, key = { "${era.years}_${it.id}" }) { m ->
+                                PosterCard(m, repository, showRatings = showRatings, onClick = { onOpenItem(m) })
+                            }
                         }
                     }
                 }

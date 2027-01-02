@@ -277,7 +277,8 @@ fun CinefinMobileRoot(
                         val prev = prevScreenKey.value
                         if (prev != screenKey &&
                             (prev.startsWith("detail_") || prev.startsWith("col_") || prev.startsWith("person_") ||
-                                prev.startsWith("player_") || prev.startsWith("elplayer_") || prev == "year_summary")
+                                prev.startsWith("player_") || prev.startsWith("elplayer_") || prev == "year_summary" ||
+                                prev == "six_degrees" || prev == "cinema_atlas" || prev == "cinephile_dna" || prev == "film_history")
                         ) {
                             val stillInStack = backStack.any { r ->
                                 val k = when (r) {
